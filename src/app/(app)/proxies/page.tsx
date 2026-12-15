@@ -4,6 +4,7 @@ import {
   listUnresolvedCancellations,
 } from "@/lib/services/proxies";
 import { listActiveDolphinAccounts } from "@/lib/services/dolphin";
+import { listAssignableMachines } from "@/lib/services/machines";
 import { serializeProxy } from "@/lib/utils";
 
 export default async function ProxiesPage({
@@ -15,10 +16,11 @@ export default async function ProxiesPage({
   const tab = sp.tab === "dolphin" ? "dolphin" : "vm";
   const kind = tab === "dolphin" ? "DOLPHIN" : "VM";
 
-  const [proxies, pendingCancellations, dolphins] = await Promise.all([
+  const [proxies, pendingCancellations, dolphins, machines] = await Promise.all([
     listProxies({ kind }),
     listUnresolvedCancellations(),
     listActiveDolphinAccounts(),
+    listAssignableMachines(),
   ]);
 
   const pendingForTab = pendingCancellations.filter((p) => p.kind === kind);
@@ -29,6 +31,7 @@ export default async function ProxiesPage({
       proxies={proxies.map(serializeProxy)}
       pendingCancellations={pendingForTab.map(serializeProxy)}
       dolphins={dolphins}
+      machines={machines}
     />
   );
 }

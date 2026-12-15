@@ -21,6 +21,7 @@ import {
   retireProxyAction,
   rotateDolphinConnectionProxyAction,
   updateProxyBillingAction,
+  updateProxyDetailsAction,
 } from "@/lib/actions";
 import {
   AVAILABILITY_DOT,
@@ -28,7 +29,29 @@ import {
   AVAILABILITY_PILL,
   BILLING_LABELS,
 } from "@/lib/labels";
-import { cn, formatCalendarDateLong } from "@/lib/utils";
+import { cn, formatCalendarDate, formatCalendarDateLong } from "@/lib/utils";
+
+type AssignableMachine = {
+  id: string;
+  vmid: number;
+  displayName: string | null;
+  company: string | null;
+  server: { name: string };
+};
+
+function machineOptionLabel(machine: AssignableMachine): string {
+  const parts = [String(machine.vmid)];
+  if (machine.server?.name) parts.push(machine.server.name);
+  const extra = machine.displayName?.trim() || machine.company?.trim();
+  if (extra) parts.push(extra);
+  return parts.join(" · ");
+}
+
+function renewalInputValue(value: Date | string | null | undefined): string {
+  if (!value) return "";
+  const iso = formatCalendarDate(value);
+  return iso === "—" ? "" : iso;
+}
 
 type ProxyTab = "vm" | "dolphin";
 
@@ -47,15 +70,18 @@ export function ProxiesView({
   proxies,
   pendingCancellations,
   dolphins,
+  machines,
 }: {
   tab: ProxyTab;
   proxies: Row[];
   pendingCancellations: Proxy[];
   dolphins: DolphinAccount[];
+  machines: AssignableMachine[];
 }) {
   const router = useRouter();
   const [addOpen, setAddOpen] = useState(false);
   const [assignRow, setAssignRow] = useState<Row | null>(null);
+  const [editRow, setEditRow] = useState<Row | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
   const [filter, setFilter] = useState("ALL");
@@ -252,6 +278,17 @@ export function ProxiesView({
                     </td>
                     <td className="px-4 py-3 text-right">
                       <div className="inline-flex gap-1">
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          disabled={pending}
+                          onClick={() => {
+                            setError(null);
+                            setEditRow(p);
+                          }}
+                        >
+                          Edit
+                        </Button>
                         {tab === "dolphin" &&
                         p.availability !== "RETIRED" ? (
                           <Button
@@ -343,6 +380,10 @@ export function ProxiesView({
                 country: String(fd.get("country") || "") || undefined,
                 city: String(fd.get("city") || "") || undefined,
                 renewalDate: String(fd.get("renewalDate") || "") || null,
+                machineId:
+                  tab === "vm"
+                    ? String(fd.get("machineId") || "") || null
+                    : null,
                 monthlyCost: fd.get("monthlyCost")
                   ? Number(fd.get("monthlyCost"))
                   : null,
@@ -400,6 +441,18 @@ export function ProxiesView({
               <Input name="monthlyCost" type="number" step="0.01" />
             </Field>
           </div>
+          {tab === "vm" ? (
+            <Field label="Assign to VM">
+              <Select name="machineId" defaultValue="">
+                <option value="" />
+                {machines.map((machine) => (
+                  <option key={machine.id} value={machine.id}>
+                    {machineOptionLabel(machine)}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+          ) : null}
           <Field label="Notes">
             <Textarea name="notes" rows={2} />
           </Field>
@@ -477,6 +530,99 @@ export function ProxiesView({
           </Field>
         </form>
       </Dialog>
+
+      <Dialog
+        open={Boolean(editRow)}
+        onClose={() => setEditRow(null)}
+        title="Edit proxy"
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setEditRow(null)}>
+              Cancel
+            </Button>
+            <Button
+              variant="primary"
+              form="edit-proxy-form"
+              type="submit"
+              disabled={pending}
+            >
+              Save
+            </Button>
+          </>
+        }
+      >
+        {editRow ? (
+          <form
+            id="edit-proxy-form"
+            key={editRow.id}
+            className="space-y-3"
+            onSubmit={(e) => {
+              e.preventDefault();
+              const fd = new FormData(e.currentTarget);
+              const renewalRaw = String(fd.get("renewalDate") || "");
+              const machineId =
+                tab === "vm" && editRow.availability !== "RETIRED"
+                  ? String(fd.get("machineId") || "") || null
+                  : undefined;
+              startTransition(async () => {
+                const res = await updateProxyDetailsAction(editRow.id, {
+                  renewalDate: renewalRaw || null,
+                  machineId,
+                });
+                if (!res.ok) setError(res.error);
+                else {
+                  setEditRow(null);
+                  setError(null);
+                  router.refresh();
+                }
+              });
+            }}
+          >
+            <p className="text-sm text-muted">
+              Proxy <span className="font-mono text-ink">{editRow.ip}</span>
+            </p>
+            <Field label="Renewal date">
+              <Input
+                name="renewalDate"
+                type="date"
+                defaultValue={renewalInputValue(editRow.renewalDate)}
+              />
+            </Field>
+            {tab === "vm" && editRow.availability !== "RETIRED" ? (
+              <Field label="Assign to VM">
+                <Select
+                  name="machineId"
+                  defaultValue={editRow.assignments[0]?.machineId || ""}
+                >
+                  <option value="" />
+                  {machineChoices(machines, editRow).map((machine) => (
+                    <option key={machine.id} value={machine.id}>
+                      {machineOptionLabel(machine)}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+            ) : null}
+          </form>
+        ) : null}
+      </Dialog>
     </div>
+  );
+}
+
+function machineChoices(machines: AssignableMachine[], row: Row): AssignableMachine[] {
+  const byId = new Map(machines.map((machine) => [machine.id, machine]));
+  const current = row.assignments[0]?.machine;
+  if (current && !byId.has(current.id)) {
+    byId.set(current.id, {
+      id: current.id,
+      vmid: current.vmid,
+      displayName: current.displayName,
+      company: current.company,
+      server: { name: current.server.name },
+    });
+  }
+  return Array.from(byId.values()).sort(
+    (a, b) => a.vmid - b.vmid || a.id.localeCompare(b.id),
   );
 }

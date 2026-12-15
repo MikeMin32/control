@@ -9,7 +9,9 @@ export function middleware(req: NextRequest) {
     PUBLIC.some((p) => pathname === p || pathname.startsWith("/_next")) ||
     pathname.startsWith("/favicon") ||
     pathname === "/icon.svg" ||
-    pathname.startsWith("/icon")
+    pathname.startsWith("/icon") ||
+    // Hermes calls these with a bearer token and no browser session.
+    pathname.startsWith("/api/integrations/hermes")
   ) {
     return NextResponse.next();
   }
