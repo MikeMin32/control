@@ -1,10 +1,24 @@
+import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { AppError } from "@/lib/errors";
 import { parseRenewalDate } from "@/lib/services/proxies";
 import { reminderName } from "@/lib/services/reminder-name";
 import { isUuid, toDraft } from "@/lib/integrations/hermes-sync";
+import { formatCalendarDate } from "@/lib/utils";
 import { NextResponse } from "next/server";
 import { hermesBearerAuthorized, listVmProxiesForHermes } from "@/lib/integrations/hermes-sync";
+
+function calendarDay(value: Date | null): string | null {
+  return value ? formatCalendarDate(value) : null;
+}
+
+function sameDraft(
+  draft: { reminderName: string; renewalDate: Date | null },
+  name: string,
+  date: Date | null,
+): boolean {
+  return draft.reminderName === name && calendarDay(draft.renewalDate) === calendarDay(date);
+}
 
 /**
  * Server-to-server proxy list for Hermes.
@@ -37,17 +51,30 @@ export async function POST(req: Request) {
       if (await tx.proxy.findUnique({ where: { id: body.id } })) {
         throw new AppError("Already completed", "CONFLICT", 409);
       }
-      const draft = await tx.hermesProxyDraft.upsert({
-        where: { id: body.id }, update: {},
-        create: { id: body.id, reminderName: name, renewalDate: date },
-      });
-      if (draft.reminderName !== name || draft.renewalDate?.getTime() !== date?.getTime()) {
-        throw new AppError("Conflicting draft", "CONFLICT", 409);
+      const existing = await tx.hermesProxyDraft.findUnique({ where: { id: body.id } });
+      if (existing) {
+        if (!sameDraft(existing, name, date)) {
+          throw new AppError("Conflicting draft", "CONFLICT", 409);
+        }
+        return existing;
       }
-      return draft;
+      return tx.hermesProxyDraft.create({
+        data: { id: body.id, reminderName: name, renewalDate: date },
+      });
     }, { isolationLevel: "Serializable" });
     return NextResponse.json(toDraft(row), { status: 201 });
   } catch (err) {
+    if (
+      err instanceof Prisma.PrismaClientKnownRequestError &&
+      (err.code === "P2002" || err.code === "P2034")
+    ) {
+      const existing = await prisma.hermesProxyDraft.findUnique({ where: { id: body.id } });
+      const name = reminderName(body.reminderName);
+      const date = parseRenewalDate(body.renewalDate);
+      if (existing && sameDraft(existing, name, date)) {
+        return NextResponse.json(toDraft(existing), { status: 201 });
+      }
+    }
     return NextResponse.json({ error: "Draft could not be saved" },
       { status: err instanceof AppError ? err.status : 500 });
   }

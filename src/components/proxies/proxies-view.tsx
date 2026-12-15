@@ -6,7 +6,6 @@ import { useRouter } from "next/navigation";
 import { Plus } from "lucide-react";
 import type {
   DolphinAccount,
-  HermesProxyDraft,
   DolphinProxyAssignment,
   Proxy,
   ProxyAssignment,
@@ -55,6 +54,13 @@ function renewalInputValue(value: Date | string | null | undefined): string {
   return iso === "—" ? "" : iso;
 }
 
+type HermesDraftRow = {
+  id: string;
+  reminderName: string;
+  renewalDate: string | null;
+  updatedAt: string;
+};
+
 type ProxyTab = "vm" | "dolphin";
 
 type Row = Proxy & {
@@ -80,10 +86,10 @@ export function ProxiesView({
   pendingCancellations: Proxy[];
   dolphins: DolphinAccount[];
   machines: AssignableMachine[];
-  drafts: HermesProxyDraft[];
+  drafts: HermesDraftRow[];
 }) {
   const router = useRouter();
-  const [draft, setDraft] = useState<HermesProxyDraft | null>(null);
+  const [draft, setDraft] = useState<HermesDraftRow | null>(null);
   const [addOpen, setAddOpen] = useState(false);
   const [assignRow, setAssignRow] = useState<Row | null>(null);
   const [editRow, setEditRow] = useState<Row | null>(null);
@@ -134,14 +140,14 @@ export function ProxiesView({
           </p>
           {drafts.map((row) => (
             <form
-              key={row.id + row.updatedAt.toISOString()}
+              key={`${row.id}:${row.updatedAt}`}
               className="flex flex-wrap items-end gap-3 py-2"
               onSubmit={(event) => {
                 event.preventDefault();
                 const data = new FormData(event.currentTarget);
                 startTransition(async () => {
                   const res = await saveHermesDraftAction(
-                    row.id, row.updatedAt.toISOString(), String(data.get("label") || ""),
+                    row.id, row.updatedAt, String(data.get("label") || ""),
                     String(data.get("date") || "") || null,
                   );
                   if (!res.ok) setError(res.error);
@@ -162,8 +168,9 @@ export function ProxiesView({
                 const data = new FormData(form);
                 setError(null);
                 setDraft({
-                  ...row, reminderName: String(data.get("label") || ""),
-                  renewalDate: data.get("date") ? new Date(String(data.get("date"))) : null,
+                  ...row,
+                  reminderName: String(data.get("label") || ""),
+                  renewalDate: String(data.get("date") || "") || null,
                 });
                 setAddOpen(true);
               }}>Complete proxy</Button>
@@ -393,11 +400,22 @@ export function ProxiesView({
 
       <Dialog
         open={addOpen}
-        onClose={() => setAddOpen(false)}
-        title={tab === "vm" ? "Add VM proxy" : "Add Dolphin proxy"}
+        onClose={() => {
+          setAddOpen(false);
+          setDraft(null);
+        }}
+        title={
+          draft ? "Complete proxy" : tab === "vm" ? "Add VM proxy" : "Add Dolphin proxy"
+        }
         footer={
           <>
-            <Button variant="ghost" onClick={() => setAddOpen(false)}>
+            <Button
+              variant="ghost"
+              onClick={() => {
+                setAddOpen(false);
+                setDraft(null);
+              }}
+            >
               Cancel
             </Button>
             <Button
@@ -406,7 +424,7 @@ export function ProxiesView({
               type="submit"
               disabled={pending}
             >
-              Create
+              {draft ? "Complete proxy" : "Create"}
             </Button>
           </>
         }
@@ -421,7 +439,7 @@ export function ProxiesView({
             startTransition(async () => {
               const res = await createProxyAction({
                 draftId: tab === "vm" ? draft?.id : undefined,
-                draftRevision: tab === "vm" ? draft?.updatedAt.toISOString() : undefined,
+                draftRevision: tab === "vm" ? draft?.updatedAt : undefined,
                 reminderName: String(fd.get("reminderName") || "") || null,
                 ip: String(fd.get("ip")),
                 provider: String(fd.get("provider")),
@@ -450,11 +468,17 @@ export function ProxiesView({
               if (!res.ok) setError(res.error);
               else {
                 setAddOpen(false);
+                setDraft(null);
                 router.refresh();
               }
             });
           }}
         >
+          {draft ? (
+            <p className="text-sm text-muted">
+              Completing this draft keeps its Hermes id. Add VM proxy creates a different record.
+            </p>
+          ) : null}
           {tab === "vm" && (
             <Field label="Telegram name (optional, visible in reminders)">
               <Input name="reminderName" maxLength={48} defaultValue={draft?.reminderName || ""} />

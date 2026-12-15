@@ -453,10 +453,15 @@ describe("Hermes proxy sync API", () => {
       { renewalDate: "2026-02-30" }]) {
       expect((await POST(request("POST", { ...body, ...bad }))).status).toBe(400);
     }
+    let createdAt: string | null = null;
     for (let i = 0; i < 2; i++) {
       const response = await POST(request("POST", body));
       expect(response.status).toBe(201);
       expect(await response.json()).toMatchObject({ ...body, draft: true });
+      const saved = await prisma.hermesProxyDraft.findUniqueOrThrow({ where: { id } });
+      const stamp = saved.updatedAt.toISOString();
+      if (createdAt === null) createdAt = stamp;
+      else expect(stamp).toBe(createdAt);
     }
     expect(await prisma.hermesProxyDraft.count()).toBe(1);
     expect(await prisma.proxy.count()).toBe(0);

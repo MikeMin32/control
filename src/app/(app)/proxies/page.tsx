@@ -6,7 +6,7 @@ import {
 } from "@/lib/services/proxies";
 import { listActiveDolphinAccounts } from "@/lib/services/dolphin";
 import { listAssignableMachines } from "@/lib/services/machines";
-import { serializeProxy } from "@/lib/utils";
+import { formatCalendarDate, serializeProxy } from "@/lib/utils";
 
 export default async function ProxiesPage({
   searchParams,
@@ -36,7 +36,12 @@ export default async function ProxiesPage({
       pendingCancellations={pendingForTab.map(serializeProxy)}
       dolphins={dolphins}
       machines={machines}
-      drafts={drafts}
+      drafts={drafts.map((row) => ({
+        id: row.id,
+        reminderName: row.reminderName,
+        renewalDate: row.renewalDate ? formatCalendarDate(row.renewalDate) : null,
+        updatedAt: row.updatedAt.toISOString(),
+      }))}
     />
   );
 }
