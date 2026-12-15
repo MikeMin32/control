@@ -400,6 +400,7 @@ export function ProxiesView({
 
       <Dialog
         open={addOpen}
+        scrollBody
         onClose={() => {
           setAddOpen(false);
           setDraft(null);
@@ -620,6 +621,7 @@ export function ProxiesView({
 
       <Dialog
         open={Boolean(editRow)}
+        scrollBody
         onClose={() => setEditRow(null)}
         title="Edit proxy"
         footer={
