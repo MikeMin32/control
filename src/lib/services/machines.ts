@@ -117,6 +117,24 @@ export async function listMachines(params: MachineListParams) {
   return { total, page, pageSize, items };
 }
 
+/** Non-archived machines a proxy editor can assign to. No implicit selection. */
+export async function listAssignableMachines() {
+  return prisma.machine.findMany({
+    where: {
+      archivedAt: null,
+      lifecycleStatus: { not: LifecycleStatus.ARCHIVED },
+    },
+    select: {
+      id: true,
+      vmid: true,
+      displayName: true,
+      company: true,
+      server: { select: { name: true } },
+    },
+    orderBy: [{ vmid: "asc" }, { id: "asc" }],
+  });
+}
+
 export async function getMachine(id: string) {
   const machine = await prisma.machine.findUnique({
     where: { id },

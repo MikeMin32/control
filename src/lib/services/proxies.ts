@@ -5,8 +5,10 @@ import {
   type Prisma,
 } from "@prisma/client";
 import { prisma } from "../db";
+import { reminderName } from "./reminder-name";
 import { AppError } from "../errors";
 import { logActivity } from "../activity";
+import { formatCalendarDate } from "../utils";
 
 export async function listProxies(params?: {
   availability?: ProxyAvailability | "ALL";
@@ -64,6 +66,9 @@ export async function createProxy(
     currency?: string;
     notes?: string;
     billingStatus?: BillingStatus;
+    draftId?: string;
+    draftRevision?: string;
+    reminderName?: string | null;
   },
   actorId: string,
 ) {
@@ -101,38 +106,52 @@ export async function createProxy(
     );
   }
 
-  const proxy = await prisma.proxy.create({
-    data: {
-      ip,
-      provider,
-      kind,
-      purchaseSourceDolphinId,
-      endpointHostname: input.endpointHostname?.trim() || null,
-      endpointPort: input.endpointPort ?? null,
-      country: input.country?.trim() || null,
-      region: input.region?.trim() || null,
-      city: input.city?.trim() || null,
-      renewalDate: input.renewalDate ? new Date(input.renewalDate) : null,
-      monthlyCost: input.monthlyCost ?? null,
-      currency: input.currency || "USD",
-      notes: input.notes?.trim() || null,
-      billingStatus: input.billingStatus,
-      availability: ProxyAvailability.AVAILABLE,
-    },
-  });
+  return prisma.$transaction(async (tx) => {
+    if (input.draftId) {
+      if (kind !== ProxyKind.VM || !input.draftRevision) {
+        throw new AppError("Invalid draft");
+      }
+      const claimed = await tx.hermesProxyDraft.deleteMany({
+        where: { id: input.draftId, updatedAt: new Date(input.draftRevision) },
+      });
+      if (!claimed.count) throw new AppError("Draft changed or already completed. Refresh first.");
+    }
+    const proxy = await tx.proxy.create({
+      data: {
+        ...(input.draftId ? { id: input.draftId } : {}),
+        reminderName: kind === ProxyKind.VM && input.reminderName
+          ? reminderName(input.reminderName) : null,
+        ip,
+        provider,
+        kind,
+        purchaseSourceDolphinId,
+        endpointHostname: input.endpointHostname?.trim() || null,
+        endpointPort: input.endpointPort ?? null,
+        country: input.country?.trim() || null,
+        region: input.region?.trim() || null,
+        city: input.city?.trim() || null,
+        renewalDate: parseRenewalDate(input.renewalDate ?? null),
+        monthlyCost: input.monthlyCost ?? null,
+        currency: input.currency || "USD",
+        notes: input.notes?.trim() || null,
+        billingStatus: input.billingStatus,
+        availability: ProxyAvailability.AVAILABLE,
+      },
+    });
 
-  await logActivity(prisma, {
-    actorId,
-    type: "proxy.created",
-    message: `Created ${kind.toLowerCase()} proxy ${proxy.ip}`,
-    metadata: {
-      proxyId: proxy.id,
-      kind,
-      purchaseSourceDolphinId,
-    },
-  });
+    await logActivity(tx, {
+      actorId,
+      type: "proxy.created",
+      message: `Created ${kind.toLowerCase()} proxy ${proxy.ip}`,
+      metadata: {
+        proxyId: proxy.id,
+        kind,
+        purchaseSourceDolphinId,
+      },
+    });
 
-  return proxy;
+    return proxy;
+  });
 }
 
 export async function updateProxyBilling(
@@ -151,6 +170,141 @@ export async function updateProxyBilling(
     metadata: { proxyId: id, billingStatus },
   });
   return proxy;
+}
+
+const RENEWAL_DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+/** `YYYY-MM-DD` or null. Rejects datetimes, empty strings, and impossible days. */
+export function parseRenewalDate(value: unknown): Date | null {
+  if (value === null) return null;
+  if (typeof value !== "string") {
+    throw new AppError(
+      "Renewal date must be YYYY-MM-DD or null",
+      "INVALID_DATE",
+      400,
+    );
+  }
+  const match = RENEWAL_DATE_RE.exec(value);
+  if (!match) {
+    throw new AppError(
+      "Renewal date must be YYYY-MM-DD or null",
+      "INVALID_DATE",
+      400,
+    );
+  }
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  if (year < 1970 || year > 2100) {
+    throw new AppError(
+      "Renewal date must be YYYY-MM-DD or null",
+      "INVALID_DATE",
+      400,
+    );
+  }
+  const parsed = new Date(Date.UTC(year, month - 1, day));
+  if (
+    parsed.getUTCFullYear() !== year ||
+    parsed.getUTCMonth() !== month - 1 ||
+    parsed.getUTCDate() !== day
+  ) {
+    throw new AppError(
+      "Renewal date must be YYYY-MM-DD or null",
+      "INVALID_DATE",
+      400,
+    );
+  }
+  return parsed;
+}
+
+/**
+ * Change only `renewalDate`. Other proxy fields stay as they are.
+ * When the calendar date changes, writes an activity event on the assigned machine.
+ */
+export async function updateProxyRenewalDate(
+  id: string,
+  renewalDate: unknown,
+  actorId: string | null,
+  opts?: { vmKindOnly?: boolean; hermes?: boolean },
+) {
+  const next = parseRenewalDate(renewalDate);
+  const current = await prisma.proxy.findUnique({
+    where: { id },
+    include: { assignments: { where: { endedAt: null }, take: 1 } },
+  });
+  if (
+    !current || (opts?.vmKindOnly && current.kind !== ProxyKind.VM) ||
+    (opts?.hermes && (current.availability === "RETIRED" || current.billingStatus !== "ACTIVE"))
+  ) {
+    throw new AppError("Proxy not found", "NOT_FOUND", 404);
+  }
+  const from = current.renewalDate
+    ? formatCalendarDate(current.renewalDate)
+    : null;
+  const to = next ? formatCalendarDate(next) : null;
+  if (from === to) return current;
+
+  const updated = await prisma.proxy.update({
+    where: { id },
+    data: { renewalDate: next },
+  });
+  await logActivity(prisma, {
+    machineId: current.assignments[0]?.machineId ?? null,
+    actorId,
+    type: "proxy.renewal_updated",
+    message: "Renewal date updated",
+    metadata: {
+      proxyId: id,
+      from,
+      to,
+      ...(opts?.hermes ? { note: "Renewed in Hermes" } : {}),
+    },
+  });
+  return updated;
+}
+
+/**
+ * Point a VM proxy at a machine, or clear it.
+ * Uses the same assign / unassign rules as the VM overview save.
+ * Moving between machines unassigns first, then assigns.
+ */
+export async function setProxyMachine(
+  proxyId: string,
+  machineId: string | null,
+  actorId: string,
+) {
+  const { updateMachine } = await import("./machines");
+  const proxy = await prisma.proxy.findUnique({
+    where: { id: proxyId },
+    include: { assignments: { where: { endedAt: null }, take: 1 } },
+  });
+  if (!proxy) throw new AppError("Proxy not found", "NOT_FOUND", 404);
+  if (proxy.kind !== ProxyKind.VM) {
+    throw new AppError(
+      "Only VM proxies can be assigned to machines",
+      "WRONG_PROXY_KIND",
+    );
+  }
+  const next = machineId?.trim() || null;
+  const currentId = proxy.assignments[0]?.machineId ?? null;
+  if (currentId === next) return;
+
+  if (currentId) {
+    await updateMachine(currentId, { proxyId: null }, actorId);
+  }
+  if (!next) return;
+  try {
+    await updateMachine(next, { proxyId }, actorId);
+  } catch (err) {
+    if (currentId) {
+      try {
+        await updateMachine(currentId, { proxyId }, actorId);
+      } catch {
+        // Surface the assignment error. The previous machine is the fallback.
+      }
+    }
+    throw err;
+  }
 }
 
 export async function retireProxy(id: string, actorId: string) {

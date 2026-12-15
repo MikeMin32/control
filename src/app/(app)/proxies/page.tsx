@@ -1,10 +1,12 @@
+import { prisma } from "@/lib/db";
 import { ProxiesView } from "@/components/proxies/proxies-view";
 import {
   listProxies,
   listUnresolvedCancellations,
 } from "@/lib/services/proxies";
 import { listActiveDolphinAccounts } from "@/lib/services/dolphin";
-import { serializeProxy } from "@/lib/utils";
+import { listAssignableMachines } from "@/lib/services/machines";
+import { formatCalendarDate, serializeProxy } from "@/lib/utils";
 
 export default async function ProxiesPage({
   searchParams,
@@ -15,10 +17,14 @@ export default async function ProxiesPage({
   const tab = sp.tab === "dolphin" ? "dolphin" : "vm";
   const kind = tab === "dolphin" ? "DOLPHIN" : "VM";
 
-  const [proxies, pendingCancellations, dolphins] = await Promise.all([
+  const [proxies, pendingCancellations, dolphins, machines, drafts] = await Promise.all([
     listProxies({ kind }),
     listUnresolvedCancellations(),
     listActiveDolphinAccounts(),
+    listAssignableMachines(),
+    tab === "vm"
+      ? prisma.hermesProxyDraft.findMany({ orderBy: { updatedAt: "desc" } })
+      : [],
   ]);
 
   const pendingForTab = pendingCancellations.filter((p) => p.kind === kind);
@@ -29,6 +35,13 @@ export default async function ProxiesPage({
       proxies={proxies.map(serializeProxy)}
       pendingCancellations={pendingForTab.map(serializeProxy)}
       dolphins={dolphins}
+      machines={machines}
+      drafts={drafts.map((row) => ({
+        id: row.id,
+        reminderName: row.reminderName,
+        renewalDate: row.renewalDate ? formatCalendarDate(row.renewalDate) : null,
+        updatedAt: row.updatedAt.toISOString(),
+      }))}
     />
   );
 }

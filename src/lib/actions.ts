@@ -22,6 +22,7 @@ import {
   verifyPassword,
 } from "./auth";
 import { prisma } from "./db";
+import { reminderName } from "./services/reminder-name";
 import { toActionResult } from "./errors";
 import * as machines from "./services/machines";
 import * as proxies from "./services/proxies";
@@ -154,16 +155,85 @@ export async function createCompanyInlineAction(name: string) {
   }
 }
 
+export async function saveHermesDraftAction(
+  id: string, revision: string, label: string, date: string | null,
+) {
+  try {
+    await assertSameOrigin();
+    await requireUser();
+    const result = await prisma.hermesProxyDraft.updateMany({
+      where: { id, updatedAt: new Date(revision) },
+      data: { reminderName: reminderName(label), renewalDate: proxies.parseRenewalDate(date) },
+    });
+    if (!result.count) return { ok: false as const, error: "Draft changed. Refresh first." };
+    revalidatePath("/proxies");
+    return { ok: true as const };
+  } catch (err) {
+    return toActionResult(err);
+  }
+}
+
 export async function createProxyAction(
-  input: Parameters<typeof proxies.createProxy>[0],
+  input: Parameters<typeof proxies.createProxy>[0] & {
+    machineId?: string | null;
+  },
 ) {
   try {
     await assertSameOrigin();
     const user = await requireUser();
-    const proxy = await proxies.createProxy(input, user.id);
+    const { machineId, ...proxyInput } = input;
+    const proxy = await proxies.createProxy(proxyInput, user.id);
+    if (machineId?.trim() && proxyInput.kind !== "DOLPHIN") {
+      try {
+        await proxies.setProxyMachine(proxy.id, machineId, user.id);
+      } catch (err) {
+        const result = toActionResult(err);
+        revalidatePath("/proxies");
+        revalidatePath("/machines");
+        return {
+          ok: false as const,
+          error: `${result.error} The proxy was created but not assigned.`,
+        };
+      }
+    }
     revalidatePath("/proxies");
     revalidatePath("/dolphin");
+    revalidatePath("/machines");
     return { ok: true as const, id: proxy.id };
+  } catch (err) {
+    return toActionResult(err);
+  }
+}
+
+export async function updateProxyDetailsAction(
+  id: string,
+  input: { renewalDate: string | null; machineId?: string | null; reminderName?: string | null },
+) {
+  try {
+    await assertSameOrigin();
+    const user = await requireUser();
+    const label = input.reminderName ? reminderName(input.reminderName) : null;
+    await proxies.updateProxyRenewalDate(id, input.renewalDate, user.id);
+    if (input.reminderName !== undefined) {
+      await prisma.proxy.updateMany({ where: { id, kind: "VM" }, data: { reminderName: label } });
+    }
+    if (input.machineId !== undefined) {
+      try {
+        await proxies.setProxyMachine(id, input.machineId, user.id);
+      } catch (err) {
+        const result = toActionResult(err);
+        revalidatePath("/proxies");
+        revalidatePath("/machines");
+        return {
+          ok: false as const,
+          error: `${result.error} The renewal date was saved, but the VM assignment was not.`,
+        };
+      }
+    }
+    revalidatePath("/proxies");
+    revalidatePath("/machines");
+    revalidatePath("/dolphin");
+    return { ok: true as const };
   } catch (err) {
     return toActionResult(err);
   }
