@@ -22,6 +22,7 @@ import {
   verifyPassword,
 } from "./auth";
 import { prisma } from "./db";
+import { reminderName } from "./services/reminder-name";
 import { toActionResult } from "./errors";
 import * as machines from "./services/machines";
 import * as proxies from "./services/proxies";
@@ -154,6 +155,24 @@ export async function createCompanyInlineAction(name: string) {
   }
 }
 
+export async function saveHermesDraftAction(
+  id: string, revision: string, label: string, date: string | null,
+) {
+  try {
+    await assertSameOrigin();
+    await requireUser();
+    const result = await prisma.hermesProxyDraft.updateMany({
+      where: { id, updatedAt: new Date(revision) },
+      data: { reminderName: reminderName(label), renewalDate: proxies.parseRenewalDate(date) },
+    });
+    if (!result.count) return { ok: false as const, error: "Draft changed. Refresh first." };
+    revalidatePath("/proxies");
+    return { ok: true as const };
+  } catch (err) {
+    return toActionResult(err);
+  }
+}
+
 export async function createProxyAction(
   input: Parameters<typeof proxies.createProxy>[0] & {
     machineId?: string | null;
@@ -188,12 +207,16 @@ export async function createProxyAction(
 
 export async function updateProxyDetailsAction(
   id: string,
-  input: { renewalDate: string | null; machineId?: string | null },
+  input: { renewalDate: string | null; machineId?: string | null; reminderName?: string | null },
 ) {
   try {
     await assertSameOrigin();
     const user = await requireUser();
+    const label = input.reminderName ? reminderName(input.reminderName) : null;
     await proxies.updateProxyRenewalDate(id, input.renewalDate, user.id);
+    if (input.reminderName !== undefined) {
+      await prisma.proxy.updateMany({ where: { id, kind: "VM" }, data: { reminderName: label } });
+    }
     if (input.machineId !== undefined) {
       try {
         await proxies.setProxyMachine(id, input.machineId, user.id);

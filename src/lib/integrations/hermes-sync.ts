@@ -41,18 +41,26 @@ export function isUuid(value: string): boolean {
 }
 
 export async function listVmProxiesForHermes() {
-  const rows = await prisma.proxy.findMany({
-    where: { kind: ProxyKind.VM },
-    include: proxyInclude,
-    orderBy: [{ ip: "asc" }, { id: "asc" }],
-  });
-  return rows.map(toHermesProxy);
+  const [rows, drafts] = await prisma.$transaction([
+    prisma.proxy.findMany({
+      where: {
+        kind: ProxyKind.VM,
+        billingStatus: "ACTIVE",
+        availability: { in: ["AVAILABLE", "ASSIGNED"] },
+      },
+      include: proxyInclude,
+      orderBy: [{ ip: "asc" }, { id: "asc" }],
+    }),
+    prisma.hermesProxyDraft.findMany({ orderBy: { id: "asc" } }),
+  ], { isolationLevel: "RepeatableRead" });
+  return [...rows.map(toHermesProxy), ...drafts.map(toDraft)];
 }
 
 export function toHermesProxy(proxy: ListedProxy) {
   const open = proxy.assignments[0] ?? null;
   return {
     id: proxy.id,
+    reminderName: proxy.reminderName,
     ip: proxy.ip,
     provider: proxy.provider,
     country: proxy.country,
@@ -75,5 +83,16 @@ export function toHermesProxy(proxy: ListedProxy) {
           internalIp: open.machine.internalIp,
         }
       : null,
+  };
+}
+
+export function toDraft(draft: import("@prisma/client").HermesProxyDraft) {
+  return {
+    id: draft.id,
+    draft: true,
+    reminderName: draft.reminderName,
+    renewalDate: draft.renewalDate ? formatCalendarDate(draft.renewalDate) : null,
+    updatedAt: draft.updatedAt.toISOString(),
+    assignment: null,
   };
 }

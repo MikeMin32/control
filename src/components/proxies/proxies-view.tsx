@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { Plus } from "lucide-react";
 import type {
   DolphinAccount,
+  HermesProxyDraft,
   DolphinProxyAssignment,
   Proxy,
   ProxyAssignment,
@@ -18,6 +19,7 @@ import { Field, Input, Select, Textarea } from "@/components/ui/input";
 import { StatusPill } from "@/components/ui/status-pill";
 import {
   createProxyAction,
+  saveHermesDraftAction,
   retireProxyAction,
   rotateDolphinConnectionProxyAction,
   updateProxyBillingAction,
@@ -71,14 +73,17 @@ export function ProxiesView({
   pendingCancellations,
   dolphins,
   machines,
+  drafts,
 }: {
   tab: ProxyTab;
   proxies: Row[];
   pendingCancellations: Proxy[];
   dolphins: DolphinAccount[];
   machines: AssignableMachine[];
+  drafts: HermesProxyDraft[];
 }) {
   const router = useRouter();
+  const [draft, setDraft] = useState<HermesProxyDraft | null>(null);
   const [addOpen, setAddOpen] = useState(false);
   const [assignRow, setAssignRow] = useState<Row | null>(null);
   const [editRow, setEditRow] = useState<Row | null>(null);
@@ -112,6 +117,7 @@ export function ProxiesView({
           variant="primary"
           onClick={() => {
             setError(null);
+            setDraft(null);
             setAddOpen(true);
           }}
         >
@@ -119,6 +125,52 @@ export function ProxiesView({
           {tab === "vm" ? "Add VM proxy" : "Add Dolphin proxy"}
         </Button>
       </div>
+
+      {tab === "vm" && drafts.length > 0 && (
+        <section className="rounded-lg border border-line p-4">
+          <h2 className="font-medium">Hermes drafts</h2>
+          <p className="mb-2 text-sm text-muted">
+            Add the IP, provider and purchase source before assigning a draft to a VM.
+          </p>
+          {drafts.map((row) => (
+            <form
+              key={row.id + row.updatedAt.toISOString()}
+              className="flex flex-wrap items-end gap-3 py-2"
+              onSubmit={(event) => {
+                event.preventDefault();
+                const data = new FormData(event.currentTarget);
+                startTransition(async () => {
+                  const res = await saveHermesDraftAction(
+                    row.id, row.updatedAt.toISOString(), String(data.get("label") || ""),
+                    String(data.get("date") || "") || null,
+                  );
+                  if (!res.ok) setError(res.error);
+                  else { setError(null); router.refresh(); }
+                });
+              }}
+            >
+              <Field label="Telegram name">
+                <Input name="label" defaultValue={row.reminderName} maxLength={48} required />
+              </Field>
+              <Field label="Renewal date">
+                <Input name="date" type="date" defaultValue={renewalInputValue(row.renewalDate)} />
+              </Field>
+              <Button type="submit" disabled={pending}>Save draft</Button>
+              <Button variant="ghost" disabled={pending} onClick={(event) => {
+                const form = event.currentTarget.form;
+                if (!form || !form.reportValidity()) return;
+                const data = new FormData(form);
+                setError(null);
+                setDraft({
+                  ...row, reminderName: String(data.get("label") || ""),
+                  renewalDate: data.get("date") ? new Date(String(data.get("date"))) : null,
+                });
+                setAddOpen(true);
+              }}>Complete proxy</Button>
+            </form>
+          ))}
+        </section>
+      )}
 
       <div className="flex flex-wrap gap-2 border-b border-line pb-0">
         {(
@@ -207,7 +259,10 @@ export function ProxiesView({
                 const dolphinAssign = p.dolphinAssignments[0];
                 return (
                   <tr key={p.id} className="border-b border-line last:border-0">
-                    <td className="px-4 py-3 font-mono text-xs">{p.ip}</td>
+                    <td className="px-4 py-3 font-mono text-xs">
+                      {p.ip}
+                      {p.reminderName && <div className="text-muted">{p.reminderName}</div>}
+                    </td>
                     <td className="px-4 py-3">{p.provider}</td>
                     <td className="px-4 py-3.5">
                       <StatusPill
@@ -359,12 +414,15 @@ export function ProxiesView({
         <form
           id="add-proxy-form"
           className="space-y-3"
-          key={`add-${tab}`}
+          key={draft?.id ?? `add-${tab}`}
           onSubmit={(e) => {
             e.preventDefault();
             const fd = new FormData(e.currentTarget);
             startTransition(async () => {
               const res = await createProxyAction({
+                draftId: tab === "vm" ? draft?.id : undefined,
+                draftRevision: tab === "vm" ? draft?.updatedAt.toISOString() : undefined,
+                reminderName: String(fd.get("reminderName") || "") || null,
                 ip: String(fd.get("ip")),
                 provider: String(fd.get("provider")),
                 kind: tab === "vm" ? "VM" : "DOLPHIN",
@@ -397,6 +455,11 @@ export function ProxiesView({
             });
           }}
         >
+          {tab === "vm" && (
+            <Field label="Telegram name (optional, visible in reminders)">
+              <Input name="reminderName" maxLength={48} defaultValue={draft?.reminderName || ""} />
+            </Field>
+          )}
           <div className="grid grid-cols-2 gap-3">
             <Field label="IP">
               <Input name="ip" required />
@@ -435,7 +498,7 @@ export function ProxiesView({
           </div>
           <div className="grid grid-cols-2 gap-3">
             <Field label="Renewal date">
-              <Input name="renewalDate" type="date" />
+              <Input name="renewalDate" type="date" defaultValue={renewalInputValue(draft?.renewalDate)} />
             </Field>
             <Field label="Monthly cost">
               <Input name="monthlyCost" type="number" step="0.01" />
@@ -567,6 +630,7 @@ export function ProxiesView({
               startTransition(async () => {
                 const res = await updateProxyDetailsAction(editRow.id, {
                   renewalDate: renewalRaw || null,
+                  reminderName: tab === "vm" ? String(fd.get("reminderName") || "") || null : undefined,
                   machineId,
                 });
                 if (!res.ok) setError(res.error);
@@ -581,6 +645,11 @@ export function ProxiesView({
             <p className="text-sm text-muted">
               Proxy <span className="font-mono text-ink">{editRow.ip}</span>
             </p>
+            {tab === "vm" && (
+              <Field label="Telegram name (optional, visible in reminders)">
+                <Input name="reminderName" maxLength={48} defaultValue={editRow.reminderName || ""} />
+              </Field>
+            )}
             <Field label="Renewal date">
               <Input
                 name="renewalDate"

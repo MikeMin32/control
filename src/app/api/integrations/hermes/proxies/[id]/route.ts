@@ -4,12 +4,14 @@ import {
   hermesBearerAuthorized,
   isUuid,
   toHermesProxy,
+  toDraft,
 } from "@/lib/integrations/hermes-sync";
-import { updateProxyRenewalDate } from "@/lib/services/proxies";
+import { reminderName } from "@/lib/services/reminder-name";
+import { parseRenewalDate, updateProxyRenewalDate } from "@/lib/services/proxies";
 import { prisma } from "@/lib/db";
 
 /**
- * Update only the renewal date of a VM-kind proxy.
+ * Update one shared reminder field on a VM proxy or a draft.
  * A wrong bearer token is rejected even if Sec-Fetch-Site is present.
  */
 export async function PATCH(
@@ -35,18 +37,32 @@ export async function PATCH(
     return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
   }
   const record = body as Record<string, unknown>;
-  if (Object.keys(record).length !== 1 || !("renewalDate" in record)) {
+  if (Object.keys(record).length !== 1 || !("renewalDate" in record || "reminderName" in record)) {
     return NextResponse.json(
-      { error: "Only renewalDate can be updated" },
+      { error: "Expected one reminder field" },
       { status: 400 },
     );
   }
 
   try {
-    await updateProxyRenewalDate(id, record.renewalDate, null, {
-      vmKindOnly: true,
-      hermes: true,
+    const change = "reminderName" in record
+      ? { reminderName: reminderName(record.reminderName) }
+      : { renewalDate: parseRenewalDate(record.renewalDate) };
+    const draft = await prisma.hermesProxyDraft.updateManyAndReturn({
+      where: { id }, data: change,
     });
+    if (draft.length) return NextResponse.json(toDraft(draft[0]));
+    if ("reminderName" in change) {
+      const result = await prisma.proxy.updateMany({
+        where: { id, kind: "VM", billingStatus: "ACTIVE", availability: { not: "RETIRED" } },
+        data: change,
+      });
+      if (!result.count) throw new AppError("Proxy not found", "NOT_FOUND", 404);
+    } else {
+      await updateProxyRenewalDate(id, record.renewalDate, null, {
+        vmKindOnly: true, hermes: true,
+      });
+    }
   } catch (err) {
     if (err instanceof AppError) {
       const status = err.status === 404 ? 404 : 400;

@@ -1,3 +1,4 @@
+import { prisma } from "@/lib/db";
 import { ProxiesView } from "@/components/proxies/proxies-view";
 import {
   listProxies,
@@ -16,11 +17,14 @@ export default async function ProxiesPage({
   const tab = sp.tab === "dolphin" ? "dolphin" : "vm";
   const kind = tab === "dolphin" ? "DOLPHIN" : "VM";
 
-  const [proxies, pendingCancellations, dolphins, machines] = await Promise.all([
+  const [proxies, pendingCancellations, dolphins, machines, drafts] = await Promise.all([
     listProxies({ kind }),
     listUnresolvedCancellations(),
     listActiveDolphinAccounts(),
     listAssignableMachines(),
+    tab === "vm"
+      ? prisma.hermesProxyDraft.findMany({ orderBy: { updatedAt: "desc" } })
+      : [],
   ]);
 
   const pendingForTab = pendingCancellations.filter((p) => p.kind === kind);
@@ -32,6 +36,7 @@ export default async function ProxiesPage({
       pendingCancellations={pendingForTab.map(serializeProxy)}
       dolphins={dolphins}
       machines={machines}
+      drafts={drafts}
     />
   );
 }

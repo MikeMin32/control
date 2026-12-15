@@ -20,6 +20,7 @@ const TOKEN = "hermes-sync-test-token";
 async function reset() {
   await prisma.$executeRawUnsafe(`
     TRUNCATE TABLE
+      "HermesProxyDraft",
       "ActivityEvent",
       "ClosureChecklistItem",
       "ClosureChecklist",
@@ -183,6 +184,20 @@ describe("Hermes proxy sync API", () => {
       },
       user.id,
     );
+
+    const retired = await prisma.proxy.create({
+      data: { ip: "192.0.2.10", provider: "Old", kind: "VM", availability: "RETIRED" },
+    });
+    const cancelled = await prisma.proxy.create({
+      data: { ip: "192.0.2.11", provider: "Old", kind: "VM", billingStatus: "CANCELLED" },
+    });
+    for (const { id } of [retired, cancelled]) {
+      const denied = await PATCH(new Request("http://localhost/", {
+        method: "PATCH", headers: authHeaders(TOKEN),
+        body: JSON.stringify({ renewalDate: "2027-04-01" }),
+      }), { params: Promise.resolve({ id }) });
+      expect(denied.status).toBe(404);
+    }
 
     const listRes = await GET(
       new Request("http://127.0.0.1:3001/api/integrations/hermes/proxies", {
@@ -421,5 +436,52 @@ describe("Hermes proxy sync API", () => {
     await expect(
       setProxyMachine(dolphinProxy.id, first.id, user.id),
     ).rejects.toMatchObject({ code: "WRONG_PROXY_KIND" });
+  });
+
+  it("creates a private draft once, edits it and completes the same UUID", async () => {
+    const { POST, GET } = await import("../src/app/api/integrations/hermes/proxies/route");
+    const { PATCH } = await import("../src/app/api/integrations/hermes/proxies/[id]/route");
+    const { createProxy } = await import("../src/lib/services/proxies");
+    const { createDolphinAccount } = await import("../src/lib/services/dolphin");
+    const user = await actor();
+    const id = "77777777-1111-4111-8111-111111111111";
+    const body = { id, reminderName: "VM 77", renewalDate: "2027-01-12" };
+    const request = (method: string, data: unknown, token = TOKEN) =>
+      new Request("http://localhost/", { method, headers: authHeaders(token), body: JSON.stringify(data) });
+    expect((await POST(request("POST", body, "bad"))).status).toBe(401);
+    for (const bad of [{ reminderName: "203.0.113.8" }, { ip: "203.0.113.10" },
+      { renewalDate: "2026-02-30" }]) {
+      expect((await POST(request("POST", { ...body, ...bad }))).status).toBe(400);
+    }
+    for (let i = 0; i < 2; i++) {
+      const response = await POST(request("POST", body));
+      expect(response.status).toBe(201);
+      expect(await response.json()).toMatchObject({ ...body, draft: true });
+    }
+    expect(await prisma.hermesProxyDraft.count()).toBe(1);
+    expect(await prisma.proxy.count()).toBe(0);
+    const ctx = { params: Promise.resolve({ id }) };
+    const before = await prisma.hermesProxyDraft.findUniqueOrThrow({ where: { id } });
+    const patch = (data: unknown) => PATCH(request("PATCH", data), ctx);
+    expect((await patch({ renewalDate: "2027-04-05" })).status).toBe(200);
+    expect((await patch({ reminderName: "Work 77" })).status).toBe(200);
+    const list = () => GET(new Request("http://localhost/", { headers: authHeaders(TOKEN) }))
+      .then((r) => r.json());
+    expect(await list()).toMatchObject([{ id, reminderName: "Work 77", renewalDate: "2027-04-05" }]);
+    const source = await createDolphinAccount({ accountName: "source" }, user.id);
+    const details = {
+      draftId: id, ip: "192.0.2.1", provider: "Provider", reminderName: "Work 77",
+      renewalDate: "2027-04-05", purchaseSourceDolphinId: source.id,
+    };
+    await expect(createProxy({ ...details, draftRevision: before.updatedAt.toISOString() },
+      user.id)).rejects.toThrow("Draft changed");
+    const draft = await prisma.hermesProxyDraft.findUniqueOrThrow({ where: { id } });
+    const input = { ...details, draftRevision: draft.updatedAt.toISOString() };
+    await expect(createProxy({ ...input, purchaseSourceDolphinId: null }, user.id)).rejects.toThrow();
+    expect((await createProxy(input, user.id)).id).toBe(id);
+    expect(await prisma.hermesProxyDraft.count()).toBe(0);
+    expect((await POST(request("POST", body))).status).toBe(409);
+    expect((await patch({ reminderName: "Final 77" })).status).toBe(200);
+    expect(await list()).toMatchObject([{ id, reminderName: "Final 77", availability: "AVAILABLE" }]);
   });
 });

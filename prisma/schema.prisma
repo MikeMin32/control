@@ -192,7 +192,16 @@ model MachineMigration {
   @@index([machineId])
 }
 
+/// Incomplete proxies entered from the bot. Completing one preserves its UUID.
+model HermesProxyDraft {
+  id           String   @id @db.Uuid
+  reminderName String
+  renewalDate  DateTime? @db.Date
+  updatedAt    DateTime @updatedAt
+}
+
 model Proxy {
+  reminderName            String?
   id                      String            @id @default(uuid()) @db.Uuid
   ip                      String
   provider                String

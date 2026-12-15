@@ -5,6 +5,7 @@ import {
   type Prisma,
 } from "@prisma/client";
 import { prisma } from "../db";
+import { reminderName } from "./reminder-name";
 import { AppError } from "../errors";
 import { logActivity } from "../activity";
 import { formatCalendarDate } from "../utils";
@@ -65,6 +66,9 @@ export async function createProxy(
     currency?: string;
     notes?: string;
     billingStatus?: BillingStatus;
+    draftId?: string;
+    draftRevision?: string;
+    reminderName?: string | null;
   },
   actorId: string,
 ) {
@@ -102,38 +106,52 @@ export async function createProxy(
     );
   }
 
-  const proxy = await prisma.proxy.create({
-    data: {
-      ip,
-      provider,
-      kind,
-      purchaseSourceDolphinId,
-      endpointHostname: input.endpointHostname?.trim() || null,
-      endpointPort: input.endpointPort ?? null,
-      country: input.country?.trim() || null,
-      region: input.region?.trim() || null,
-      city: input.city?.trim() || null,
-      renewalDate: input.renewalDate ? new Date(input.renewalDate) : null,
-      monthlyCost: input.monthlyCost ?? null,
-      currency: input.currency || "USD",
-      notes: input.notes?.trim() || null,
-      billingStatus: input.billingStatus,
-      availability: ProxyAvailability.AVAILABLE,
-    },
-  });
+  return prisma.$transaction(async (tx) => {
+    if (input.draftId) {
+      if (kind !== ProxyKind.VM || !input.draftRevision) {
+        throw new AppError("Invalid draft");
+      }
+      const claimed = await tx.hermesProxyDraft.deleteMany({
+        where: { id: input.draftId, updatedAt: new Date(input.draftRevision) },
+      });
+      if (!claimed.count) throw new AppError("Draft changed or already completed. Refresh first.");
+    }
+    const proxy = await tx.proxy.create({
+      data: {
+        ...(input.draftId ? { id: input.draftId } : {}),
+        reminderName: kind === ProxyKind.VM && input.reminderName
+          ? reminderName(input.reminderName) : null,
+        ip,
+        provider,
+        kind,
+        purchaseSourceDolphinId,
+        endpointHostname: input.endpointHostname?.trim() || null,
+        endpointPort: input.endpointPort ?? null,
+        country: input.country?.trim() || null,
+        region: input.region?.trim() || null,
+        city: input.city?.trim() || null,
+        renewalDate: parseRenewalDate(input.renewalDate ?? null),
+        monthlyCost: input.monthlyCost ?? null,
+        currency: input.currency || "USD",
+        notes: input.notes?.trim() || null,
+        billingStatus: input.billingStatus,
+        availability: ProxyAvailability.AVAILABLE,
+      },
+    });
 
-  await logActivity(prisma, {
-    actorId,
-    type: "proxy.created",
-    message: `Created ${kind.toLowerCase()} proxy ${proxy.ip}`,
-    metadata: {
-      proxyId: proxy.id,
-      kind,
-      purchaseSourceDolphinId,
-    },
-  });
+    await logActivity(tx, {
+      actorId,
+      type: "proxy.created",
+      message: `Created ${kind.toLowerCase()} proxy ${proxy.ip}`,
+      metadata: {
+        proxyId: proxy.id,
+        kind,
+        purchaseSourceDolphinId,
+      },
+    });
 
-  return proxy;
+    return proxy;
+  });
 }
 
 export async function updateProxyBilling(
@@ -214,7 +232,10 @@ export async function updateProxyRenewalDate(
     where: { id },
     include: { assignments: { where: { endedAt: null }, take: 1 } },
   });
-  if (!current || (opts?.vmKindOnly && current.kind !== ProxyKind.VM)) {
+  if (
+    !current || (opts?.vmKindOnly && current.kind !== ProxyKind.VM) ||
+    (opts?.hermes && (current.availability === "RETIRED" || current.billingStatus !== "ACTIVE"))
+  ) {
     throw new AppError("Proxy not found", "NOT_FOUND", 404);
   }
   const from = current.renewalDate
