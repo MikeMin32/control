@@ -13,6 +13,7 @@ export function Dialog({
   footer,
   scrollBody = false,
   panelClassName,
+  mobileFullScreen = false,
 }: {
   open: boolean;
   onClose: () => void;
@@ -21,6 +22,7 @@ export function Dialog({
   footer?: React.ReactNode;
   scrollBody?: boolean;
   panelClassName?: string;
+  mobileFullScreen?: boolean;
 }) {
   React.useEffect(() => {
     if (!open) return;
@@ -34,7 +36,7 @@ export function Dialog({
   if (!open) return null;
 
   return (
-    <div className={cn("fixed inset-0 z-50 flex items-center justify-center p-4", scrollBody && "!m-0")}>
+    <div className={cn("fixed inset-0 z-50 flex items-center justify-center p-4", mobileFullScreen && "max-sm:p-0", scrollBody && "!m-0")}>
       <button
         type="button"
         aria-label="Close dialog"

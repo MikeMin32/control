@@ -1,3 +1,4 @@
+import { Suspense } from "react";
 import { getSessionUser } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { calendarToday } from "@/lib/calendar";
@@ -22,12 +23,21 @@ export default async function SubscriptionsPage({
     }),
   ]);
   return (
+    <Suspense>
     <SubscriptionsView
       today={calendarToday(settings?.displayTimezone || "Europe/Kyiv")}
       privacy={Boolean(user?.privacyMode)}
       servers={servers}
       dolphins={dolphins.map((row) => ({ id: row.id, name: row.accountName }))}
-      initial={{ view: sp.view, id: sp.id, new: sp.new, server: sp.server, dolphin: sp.dolphin }}
+      initial={{
+        view: sp.view,
+        id: sp.id,
+        new: sp.new,
+        server: sp.server,
+        dolphin: sp.dolphin,
+        category: sp.category,
+        date: /^\d{4}-\d{2}-\d{2}$/.test(sp.date || "") ? sp.date : undefined,
+      }}
       rows={rows.map((row) => ({
         id: row.id,
         displayName: row.displayName,
@@ -44,5 +54,6 @@ export default async function SubscriptionsPage({
         dolphinAccountId: row.dolphinAccountId,
       }))}
     />
+    </Suspense>
   );
 }

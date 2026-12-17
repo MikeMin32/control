@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState, useTransition } from "react";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Field, Input, Select } from "@/components/ui/input";
@@ -10,7 +10,9 @@ import {
   setSubscriptionStatusAction,
   updateSubscriptionAction,
 } from "@/lib/actions";
-import { daysUntil, remainingLabel, renewalTone } from "@/lib/calendar";
+import { daysUntil, matchesDateWindow, remainingLabel, renewalTone } from "@/lib/calendar";
+import { compareMissingLast, compareText, readChoice, readDateWindow, readDirection } from "@/lib/table-query";
+import { SortHeader } from "@/components/ui/sort-header";
 import { privacyName } from "@/lib/privacy";
 import { cn } from "@/lib/utils";
 import type { SubscriptionCategory, SubscriptionStatus } from "@prisma/client";
@@ -64,14 +66,22 @@ export function SubscriptionsView({
   privacy: boolean;
   servers: { id: string; name: string }[];
   dolphins: { id: string; name: string }[];
-  initial: { view?: string; id?: string; new?: string; server?: string; dolphin?: string };
+  initial: { view?: string; id?: string; new?: string; server?: string; dolphin?: string; category?: string; date?: string };
 }) {
   const router = useRouter();
+  const params = useSearchParams();
   const [pending, start] = useTransition();
   const [error, setError] = useState<string | null>(null);
   const [q, setQ] = useState("");
-  const [category, setCategory] = useState("ALL");
-  const [status, setStatus] = useState(initial.view === "upcoming" ? "UPCOMING" : "ACTIVE");
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const categoryValues = CATEGORIES.map(([value]) => value);
+  const category = readChoice(params.get("category"), categoryValues, "ALL");
+  const due = readDateWindow(params.get("due"));
+  const sort = readChoice(params.get("sort"), ["expiration", "name", "category", "provider", "plan", "status"] as const, "expiration");
+  const direction = readDirection(params.get("dir"));
+  const status = params.get("view") === "upcoming" && !params.get("status")
+    ? "UPCOMING"
+    : readChoice(params.get("status"), ["ACTIVE", "PAUSED", "UPCOMING", "EXPIRED", "ARCHIVED", "ALL"] as const, "ACTIVE");
   const [editing, setEditing] = useState<SubscriptionRow | null>(
     rows.find((row) => row.id === initial.id) ?? null,
   );
@@ -83,17 +93,18 @@ export function SubscriptionsView({
       .filter((row) => {
         if (category !== "ALL" && row.category !== category) return false;
         const days = daysUntil(today, row.expirationDate);
-        if (status === "UPCOMING") return row.status === "ACTIVE" && days !== null && days <= 7;
-        if (status === "EXPIRED") return row.status === "ACTIVE" && days !== null && days < 0;
-        if (status === "ARCHIVED") return row.status === "ARCHIVED" || row.status === "CANCELLED";
-        if (status !== "ALL" && row.status !== status) return false;
+        if (status === "UPCOMING" && !(row.status === "ACTIVE" && days !== null && days <= 7)) return false;
+        if (status === "EXPIRED" && !(row.status === "ACTIVE" && days !== null && days < 0)) return false;
+        if (status === "ARCHIVED" && !(row.status === "ARCHIVED" || row.status === "CANCELLED")) return false;
+        if (status !== "ALL" && status !== "UPCOMING" && status !== "EXPIRED" && status !== "ARCHIVED" && row.status !== status) return false;
+        if (!matchesDateWindow(row.expirationDate, today, due)) return false;
         if (q && !`${row.displayName} ${row.provider ?? ""} ${row.planName ?? ""}`.toLowerCase().includes(q.toLowerCase())) {
           return false;
         }
         return true;
       })
-      .sort((a, b) => (a.expirationDate ?? "9999").localeCompare(b.expirationDate ?? "9999"));
-  }, [rows, category, status, q, today]);
+      .sort((a, b) => compareSubscription(a, b, sort, direction));
+  }, [rows, category, status, due, q, today, sort, direction]);
 
   function save(form: FormData, existing?: SubscriptionRow) {
     const input = {
@@ -133,38 +144,34 @@ export function SubscriptionsView({
         <Button variant="primary" onClick={() => setAdding(true)}>Add subscription</Button>
       </div>
       {error ? <p className="text-sm text-[#8a3030]">{error}</p> : null}
-      <div className="flex flex-wrap gap-2">
-        <Input value={q} onChange={(event) => setQ(event.target.value)} placeholder="Search" className="max-w-xs" />
-        <Select value={category} onChange={(event) => setCategory(event.target.value)}>
-          <option value="ALL">All categories</option>
-          {CATEGORIES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-        </Select>
-        <Select value={status} onChange={(event) => setStatus(event.target.value)}>
-          <option value="ACTIVE">Active</option>
-          <option value="PAUSED">Paused</option>
-          <option value="UPCOMING">Upcoming and overdue</option>
-          <option value="EXPIRED">Expired</option>
-          <option value="ARCHIVED">Archived</option>
-          <option value="ALL">All</option>
-        </Select>
+      <div className="flex flex-wrap items-center gap-2">
+        <Input value={q} onChange={(event) => setQ(event.target.value)} placeholder="Search" aria-label="Search by name" className="max-w-xs" />
+        <div className="hidden flex-wrap gap-2 sm:flex">
+          <SubscriptionFilters category={category} status={status} due={due} onCategory={(value) => replace({ category: value })} onStatus={setStatusParam} onDue={(value) => replace({ due: value })} />
+        </div>
+        <button type="button" className="rounded-lg border border-line px-3 py-2 text-sm sm:hidden" onClick={() => setFiltersOpen(true)}>
+          Filters{activeFilterCount(category, status, due, sort, direction) ? ` (${activeFilterCount(category, status, due, sort, direction)})` : ""}
+        </button>
+        <button type="button" className="text-sm text-muted hover:text-ink" onClick={() => replace({ reset: true })}>Reset</button>
+        <span className="text-sm text-muted">{visible.length} of {rows.length}</span>
       </div>
       <div className="overflow-x-auto rounded-[14px] border border-line bg-surface">
         <table className="w-full min-w-[760px] text-left text-sm">
           <thead className="text-xs text-muted">
             <tr>
-              <th className="px-3 py-2 font-medium">Subscription</th>
-              <th className="px-3 py-2 font-medium">Category</th>
-              <th className="px-3 py-2 font-medium">Provider</th>
-              <th className="px-3 py-2 font-medium">Plan</th>
-              <th className="px-3 py-2 font-medium">Expiration</th>
-              <th className="px-3 py-2 font-medium">Days</th>
-              <th className="px-3 py-2 font-medium">Status</th>
-              <th className="px-3 py-2 font-medium">Actions</th>
+              <SortHeader className="px-3 py-2 text-left text-xs" label="Subscription" active={sort === "name"} direction={direction} onClick={() => toggleSort("name")} />
+              <SortHeader className="px-3 py-2 text-left text-xs" label="Category" active={sort === "category"} direction={direction} onClick={() => toggleSort("category")} />
+              <SortHeader className="px-3 py-2 text-left text-xs" label="Provider" active={sort === "provider"} direction={direction} onClick={() => toggleSort("provider")} />
+              <SortHeader className="px-3 py-2 text-left text-xs" label="Plan" active={sort === "plan"} direction={direction} onClick={() => toggleSort("plan")} />
+              <SortHeader className="px-3 py-2 text-left text-xs" label="Expiration" active={sort === "expiration"} direction={direction} onClick={() => toggleSort("expiration")} />
+              <th className="px-3 py-2 text-xs font-medium text-muted">Days</th>
+              <SortHeader className="px-3 py-2 text-left text-xs" label="Status" active={sort === "status"} direction={direction} onClick={() => toggleSort("status")} />
+              <th className="px-3 py-2 text-xs font-medium text-muted">Actions</th>
             </tr>
           </thead>
           <tbody>
             {visible.length === 0 ? (
-              <tr><td colSpan={8} className="px-3 py-8 text-center text-muted">No subscriptions match these filters.</td></tr>
+              <tr><td colSpan={8} className="px-3 py-8 text-center text-muted">No results. Try another filter or use Reset.</td></tr>
             ) : visible.map((row) => {
               const days = daysUntil(today, row.expirationDate);
               return (
@@ -197,6 +204,8 @@ export function SubscriptionsView({
           dolphins={dolphins}
           serverId={initial.server}
           dolphinAccountId={initial.dolphin}
+          category={CATEGORIES.some(([value]) => value === initial.category) ? initial.category : undefined}
+          date={initial.date}
           onSubmit={(form) => save(form)}
         />
       </Dialog>
@@ -220,8 +229,72 @@ export function SubscriptionsView({
           />
         ) : null}
       </Dialog>
+      <Dialog open={filtersOpen} onClose={() => setFiltersOpen(false)} title="Filters" panelClassName="max-sm:h-[100dvh] max-sm:max-w-none max-sm:rounded-none">
+        <div className="grid gap-3">
+          <SubscriptionFilters category={category} status={status} due={due} onCategory={(value) => replace({ category: value })} onStatus={setStatusParam} onDue={(value) => replace({ due: value })} />
+          <label className="grid gap-1 text-sm">
+            Sort
+            <Select value={`${sort}:${direction}`} onChange={(event) => {
+              const [key, dir] = event.target.value.split(":");
+              replace({ sort: key, dir });
+            }}>
+              <option value="expiration:asc">Expiration, earliest first</option>
+              <option value="expiration:desc">Expiration, latest first</option>
+              <option value="name:asc">Name A–Z</option>
+              <option value="name:desc">Name Z–A</option>
+              <option value="category:asc">Category A–Z</option>
+              <option value="status:asc">Status A–Z</option>
+            </Select>
+          </label>
+        </div>
+      </Dialog>
     </div>
   );
+
+  function replace(next: { category?: string; due?: string; sort?: string; dir?: string; reset?: boolean }) {
+    const sp = new URLSearchParams(params.toString());
+    if (next.reset) {
+      ["category", "status", "view", "due", "sort", "dir"].forEach((key) => sp.delete(key));
+    }
+    if (next.category !== undefined) {
+      if (next.category === "ALL") sp.delete("category");
+      else sp.set("category", next.category);
+    }
+    if (next.due !== undefined) {
+      if (!next.due) sp.delete("due");
+      else sp.set("due", next.due);
+    }
+    if (next.sort !== undefined) {
+      if (next.sort === "expiration" && (next.dir ?? direction) === "asc") {
+        sp.delete("sort");
+        sp.delete("dir");
+      } else {
+        sp.set("sort", next.sort);
+        sp.set("dir", next.dir ?? direction);
+      }
+    }
+    const query = sp.toString();
+    router.replace(query ? `/subscriptions?${query}` : "/subscriptions", { scroll: false });
+  }
+
+  function setStatusParam(next: string) {
+    const sp = new URLSearchParams(params.toString());
+    if (next === "UPCOMING") {
+      sp.set("view", "upcoming");
+      sp.delete("status");
+    } else {
+      sp.delete("view");
+      if (next === "ACTIVE") sp.delete("status");
+      else sp.set("status", next);
+    }
+    const query = sp.toString();
+    router.replace(query ? `/subscriptions?${query}` : "/subscriptions", { scroll: false });
+  }
+
+  function toggleSort(key: string) {
+    if (sort !== key) replace({ sort: key, dir: "asc" });
+    else replace({ sort: key, dir: direction === "asc" ? "desc" : "asc" });
+  }
 
   function changeStatus(row: SubscriptionRow, next: "ACTIVE" | "PAUSED" | "ARCHIVED") {
     start(async () => {
@@ -241,6 +314,8 @@ function SubscriptionForm({
   dolphins,
   serverId,
   dolphinAccountId,
+  category,
+  date,
   onSubmit,
 }: {
   row?: SubscriptionRow;
@@ -248,19 +323,21 @@ function SubscriptionForm({
   dolphins: { id: string; name: string }[];
   serverId?: string;
   dolphinAccountId?: string;
+  category?: string;
+  date?: string;
   onSubmit: (form: FormData) => void;
 }) {
   return (
     <form id="subscription-form" className="grid gap-3" onSubmit={(event) => { event.preventDefault(); onSubmit(new FormData(event.currentTarget)); }}>
       <Field label="Name"><Input name="displayName" defaultValue={row?.displayName} required /></Field>
       <Field label="Category">
-        <Select name="category" defaultValue={row?.category || (serverId ? "SERVER" : dolphinAccountId ? "DOLPHIN" : "GENERIC")}>
+        <Select name="category" defaultValue={row?.category || category || (serverId ? "SERVER" : dolphinAccountId ? "DOLPHIN" : "GENERIC")}>
           {CATEGORIES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
         </Select>
       </Field>
       <Field label="Provider"><Input name="provider" defaultValue={row?.provider ?? ""} /></Field>
       <Field label="Plan"><Input name="planName" defaultValue={row?.planName ?? ""} /></Field>
-      <Field label="Expiration date"><Input name="expirationDate" type="date" defaultValue={row?.expirationDate ?? ""} /></Field>
+      <Field label="Expiration date"><Input name="expirationDate" type="date" defaultValue={row?.expirationDate ?? date ?? ""} /></Field>
       <Field label="Billing cycle"><Input name="billingCycle" defaultValue={row?.billingCycle ?? ""} /></Field>
       <Field label="Status">
         <Select name="status" defaultValue={row?.status || "ACTIVE"}>
@@ -293,6 +370,57 @@ function SubscriptionForm({
       </Field>
     </form>
   );
+}
+
+function SubscriptionFilters({
+  category, status, due, onCategory, onStatus, onDue,
+}: {
+  category: string;
+  status: string;
+  due: string;
+  onCategory: (value: string) => void;
+  onStatus: (value: string) => void;
+  onDue: (value: string) => void;
+}) {
+  return (
+    <>
+      <Select aria-label="Category" value={category} onChange={(event) => onCategory(event.target.value)}>
+        <option value="ALL">All categories</option>
+        {CATEGORIES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+      </Select>
+      <Select aria-label="Status" value={status} onChange={(event) => onStatus(event.target.value)}>
+        <option value="ACTIVE">Active</option>
+        <option value="PAUSED">Paused</option>
+        <option value="UPCOMING">Upcoming and overdue</option>
+        <option value="EXPIRED">Expired</option>
+        <option value="ARCHIVED">Archived</option>
+        <option value="ALL">All</option>
+      </Select>
+      <Select aria-label="Expiration date" value={due} onChange={(event) => onDue(event.target.value)}>
+        <option value="">Any date</option>
+        <option value="overdue">Overdue</option>
+        <option value="today">Today</option>
+        <option value="7">Next 7 days</option>
+        <option value="14">Next 14 days</option>
+        <option value="30">Next 30 days</option>
+        <option value="none">No date</option>
+      </Select>
+    </>
+  );
+}
+
+function activeFilterCount(category: string, status: string, due: string, sort: string, direction: string): number {
+  return Number(category !== "ALL") + Number(status !== "ACTIVE") + Number(Boolean(due)) + Number(sort !== "expiration" || direction !== "asc");
+}
+
+function compareSubscription(a: SubscriptionRow, b: SubscriptionRow, sort: string, direction: "asc" | "desc"): number {
+  const tie = compareText(a.displayName, b.displayName, "asc") || a.id.localeCompare(b.id);
+  if (sort === "expiration") return compareMissingLast(a.expirationDate, b.expirationDate, direction) || tie;
+  if (sort === "name") return compareText(a.displayName, b.displayName, direction) || a.id.localeCompare(b.id);
+  if (sort === "category") return compareText(labelFor(a.category), labelFor(b.category), direction) || tie;
+  if (sort === "provider") return compareText(a.provider ?? "", b.provider ?? "", direction) || tie;
+  if (sort === "plan") return compareText(a.planName ?? "", b.planName ?? "", direction) || tie;
+  return compareText(a.status, b.status, direction) || tie;
 }
 
 function labelFor(category: string): string {

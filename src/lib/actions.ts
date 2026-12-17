@@ -207,6 +207,21 @@ export async function createProxyAction(
   }
 }
 
+export async function renewProxyDateAction(id: string, renewalDate: string, expectedUpdatedAt: string) {
+  try {
+    await assertSameOrigin();
+    const user = await requireUser();
+    await proxies.renewProxyDate(id, renewalDate, user.id, expectedUpdatedAt);
+    revalidatePath("/proxies");
+    revalidatePath("/machines");
+    revalidatePath("/dashboard");
+    revalidatePath("/");
+    return { ok: true as const };
+  } catch (err) {
+    return toActionResult(err);
+  }
+}
+
 export async function updateProxyDetailsAction(
   id: string,
   input: { renewalDate: string | null; machineId?: string | null; reminderName?: string | null },

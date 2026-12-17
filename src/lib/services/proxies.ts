@@ -221,6 +221,23 @@ export function parseRenewalDate(value: unknown): Date | null {
  * Change only `renewalDate`. Other proxy fields stay as they are.
  * When the calendar date changes, writes an activity event on the assigned machine.
  */
+export async function renewProxyDate(
+  id: string,
+  renewalDate: unknown,
+  actorId: string | null,
+  expectedUpdatedAt: string,
+) {
+  if (typeof renewalDate !== "string" || !renewalDate.trim()) {
+    throw new AppError("Choose a renewal date.");
+  }
+  const current = await prisma.proxy.findUnique({ where: { id }, select: { updatedAt: true } });
+  if (!current) throw new AppError("Proxy not found", "NOT_FOUND", 404);
+  if (current.updatedAt.toISOString() !== new Date(expectedUpdatedAt).toISOString()) {
+    throw new AppError("Renewal changed. Refresh and try again.", "CONFLICT", 409);
+  }
+  return updateProxyRenewalDate(id, renewalDate, actorId);
+}
+
 export async function updateProxyRenewalDate(
   id: string,
   renewalDate: unknown,

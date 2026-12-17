@@ -1,4 +1,6 @@
+import { Suspense } from "react";
 import { prisma } from "@/lib/db";
+import { calendarToday } from "@/lib/calendar";
 import { ProxiesView } from "@/components/proxies/proxies-view";
 import {
   listProxies,
@@ -17,6 +19,7 @@ export default async function ProxiesPage({
   const tab = sp.tab === "dolphin" ? "dolphin" : "vm";
   const kind = tab === "dolphin" ? "DOLPHIN" : "VM";
 
+  const settings = await prisma.appSettings.findUnique({ where: { id: 1 } });
   const [proxies, pendingCancellations, dolphins, machines, drafts] = await Promise.all([
     listProxies({ kind }),
     listUnresolvedCancellations(),
@@ -30,7 +33,9 @@ export default async function ProxiesPage({
   const pendingForTab = pendingCancellations.filter((p) => p.kind === kind);
 
   return (
+    <Suspense>
     <ProxiesView
+      today={calendarToday(settings?.displayTimezone || "Europe/Kyiv")}
       tab={tab}
       proxies={proxies.map(serializeProxy)}
       pendingCancellations={pendingForTab.map(serializeProxy)}
@@ -44,5 +49,6 @@ export default async function ProxiesPage({
       }))}
       startAdd={sp.new === "1"}
     />
+    </Suspense>
   );
 }
