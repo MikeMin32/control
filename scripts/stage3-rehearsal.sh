@@ -31,8 +31,12 @@ if [ -z "$sqlite" ]; then
 fi
 
 if [ -z "$production" ]; then
-  npx tsx scripts/assert-rehearsal-database.ts
+  node scripts/importer/assert-rehearsal-database.mjs
+fi
+# A dry run must work for a role that can only read. Migration is a separate
+# writable step: scripts/rehearse-migrate.sh, or --apply below.
+if [ "$mode" = "--apply" ] && [ -z "$production" ]; then
   sh scripts/rehearse-migrate.sh
 fi
 NODE_OPTIONS="${NODE_OPTIONS:-} --experimental-sqlite" \
-  npx tsx scripts/rehearse-subscription-import.ts --sqlite "$sqlite" "$mode" $production
+  node scripts/importer/rehearse-subscription-import.mjs --sqlite "$sqlite" "$mode" $production

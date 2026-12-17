@@ -2,6 +2,7 @@
  * Rehearsal planner. The database section uses vmcontrol_test only.
  * Reports must not contain fixture names.
  */
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import { createRequire } from "node:module";
 import os from "node:os";
@@ -63,6 +64,17 @@ describe("rehearsal guards", () => {
     expect(() => resolveImportSqlite(copy)).toThrow(/outside the rehearsal/);
     expect(resolveImportSqlite(copy, true)).toBe(fs.realpathSync(copy));
     fs.unlinkSync(copy);
+  });
+
+  it("runs the plain Node bundle without tsx", () => {
+    const check = spawnSync("node", ["scripts/build-importer.mjs", "--check"], { encoding: "utf8" });
+    expect(check.status).toBe(0);
+    const refused = spawnSync("node", ["scripts/importer/assert-rehearsal-database.mjs"], {
+      encoding: "utf8",
+      env: { ...process.env, DATABASE_URL: "postgresql://u:p@127.0.0.1:5432/vmcontrol" },
+    });
+    expect(refused.status).toBe(2);
+    expect(refused.stderr).toMatch(/Refusing/);
   });
 });
 

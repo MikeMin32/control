@@ -7,3 +7,4 @@ try {
   console.error(message.startsWith("Refusing") ? message : "Refusing database");
   process.exit(2);
 }
+process.exit(0);

@@ -6,5 +6,5 @@ if [ -z "${DATABASE_URL:-}" ]; then
   echo "Refusing to migrate without DATABASE_URL" >&2
   exit 2
 fi
-npx tsx scripts/assert-rehearsal-database.ts
+node scripts/importer/assert-rehearsal-database.mjs
 ./node_modules/.bin/prisma migrate deploy

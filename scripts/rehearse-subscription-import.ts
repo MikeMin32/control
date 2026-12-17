@@ -17,7 +17,16 @@ import {
   readSqliteCounts,
 } from "../src/lib/services/subscription-rehearsal";
 
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+function repoRoot(): string {
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  return path.basename(here) === "importer" ? path.resolve(here, "../..") : path.resolve(here, "..");
+}
+
+const ROOT = repoRoot();
+
+function mark(step: string): void {
+  process.stderr.write(`importer: ${step}\n`);
+}
 
 function commit(): string {
   try {
@@ -66,7 +75,10 @@ async function fingerprint(db: PrismaClient, kind: "proxy" | "draft"): Promise<s
   return rows[0]?.digest ?? "";
 }
 
+let connected: { $disconnect(): Promise<void> } | undefined;
+
 async function main() {
+  mark("start");
   const mode = flag("--apply") ? "apply" : flag("--dry-run") ? "dry-run" : "";
   if (!mode || (flag("--apply") && flag("--dry-run"))) {
     throw new Error("Refusing to run without exactly one of --dry-run or --apply");
@@ -80,12 +92,16 @@ async function main() {
   const env = process.env as Record<string, string | undefined>;
   if (!env.NODE_ENV) env.NODE_ENV = "production";
 
+  mark("sqlite");
   const sqliteBefore = readSqliteCounts(sqlitePath, production);
   const items = readHermesItems(sqlitePath, production);
+  mark("postgres");
   const { prisma } = await import("../src/lib/db");
+  connected = prisma;
   const { applyPlannedImports, readInventory } = await import(
     "../src/lib/services/subscription-rehearsal-apply"
   );
+  mark("inventory");
   const inventory = await readInventory(prisma);
   const planned = planSubscriptionImport({
     items,
@@ -148,6 +164,7 @@ async function main() {
   if (/"displayName"|"accountName"|"notes"|"externalId"|"ip"/.test(encoded)) {
     throw new Error("Refusing to print a report that contains record fields");
   }
+  mark("report");
   console.log(JSON.stringify(printed, null, 2));
   if (
     !printed.proxiesUnchanged ||
@@ -162,12 +179,19 @@ async function main() {
   }
 }
 
-main().catch((err: unknown) => {
-  const message = err instanceof Error ? err.message : "";
-  if (message.startsWith("Refusing") || message.startsWith("Rehearsal")) {
-    console.error(message);
-  } else {
-    console.error("Rehearsal failed before it could print a sanitized report");
-  }
-  process.exit(1);
-});
+main()
+  .catch((err: unknown) => {
+    const message = err instanceof Error ? err.message : "";
+    if (message.startsWith("Refusing") || message.startsWith("Rehearsal")) {
+      console.error(message);
+    } else {
+      console.error("Rehearsal failed before it could print a sanitized report");
+    }
+    process.exitCode = 1;
+  })
+  .finally(async () => {
+    mark("closing");
+    await connected?.$disconnect().catch(() => undefined);
+    mark("exit");
+    process.exit(process.exitCode ?? 0);
+  });

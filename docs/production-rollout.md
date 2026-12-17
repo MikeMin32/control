@@ -9,9 +9,14 @@ applications. Do not push to `main` as part of this change.
 
 ## Import rehearsal
 
-Use `docs/stage3-rehearsal.md`. The dry run is
-`scripts/stage3-rehearsal.sh --sqlite /path/rehearsal/hermes.db --dry-run`.
-It prints counts only. Do not use `scripts/inventory-hermes.py` for that
+Use `docs/stage3-rehearsal.md`. The isolated dry run is:
+
+```bash
+sh scripts/isolated-import-preview.sh /root/backups/vmcontrol-hermes/20261217T132431Z-t6_t67kg
+```
+
+Run it from a checkout of this pull request. It prints counts only and does
+not modify the backup. Do not use `scripts/inventory-hermes.py` for that
 report: its output includes display names.
 
 ## Read-only inventory

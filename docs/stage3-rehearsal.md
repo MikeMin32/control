@@ -10,22 +10,30 @@ The commands refuse those targets. They do not send Telegram messages.
 
 ## Isolated dry run
 
-Use a copy of the verified backup. PostgreSQL on this host needs a fresh data
-directory, `initdb`, and `unix_socket_directories` left empty. Do not use the
-default image entrypoint. Publish no port, or publish it only on `127.0.0.1`.
-
-The SQLite copy must live under a directory named `rehearsal`. The import
-reads that copy. It does not need the Hermes link-table migration; run
-`scripts/rehearse_sqlite_migrate.py` on the same copy before starting the new
-Hermes release.
+From a checkout of this pull request, not from `/opt/control` or `/opt/hermes`:
 
 ```bash
-export DATABASE_URL='postgresql://rehearsal:PASSWORD@127.0.0.1:54329/vmcontrol_rehearsal'
-export NODE_OPTIONS='--experimental-sqlite'
-sh scripts/stage3-rehearsal.sh --sqlite /root/rehearsal/hermes.db --dry-run
+sh scripts/isolated-import-preview.sh /root/backups/vmcontrol-hermes/20261217T132431Z-t6_t67kg
 ```
 
-The JSON report contains counts only. Read it before applying:
+That command is the production-backup dry run. It checksums `postgres.dump`
+and `hermes.db`, copies them, restores the copy into a throwaway PostgreSQL
+16 container, applies only the pending subscription migration as the database
+owner, then runs the import as a role that can only read. The backup directory
+and the live application directories are not modified. The container has no
+external network. The command does not use `--production`.
+
+The importer is `scripts/importer/rehearse-subscription-import.mjs`. Docker
+runs it with plain `node`. It does not run `tsx` or `npx`. A dry run does not
+call `prisma migrate deploy`, because the read-only role cannot write the
+migration table. The preview script migrates the copy before the dry run.
+
+The JSON report contains counts only. `source_commit` on the line above the
+report is the checkout that ran. `implementationCommit` inside the JSON is
+`unknown` for this command because the staged copy has no Git directory.
+Read the report before applying. The preview command removes its throwaway
+database when it finishes. Apply only after the report is accepted, with
+`DATABASE_URL` pointed at an isolated database you keep:
 
 ```bash
 sh scripts/stage3-rehearsal.sh --sqlite /root/rehearsal/hermes.db --apply
@@ -35,6 +43,13 @@ sh scripts/stage3-rehearsal.sh --sqlite /root/rehearsal/hermes.db --apply
 The second run must create nothing. `subscriptionsWithServer` and
 `subscriptionsWithDolphin` stay 0. Proxy and draft rows stay unchanged, and
 `sentReminders` stays unchanged.
+
+`stage3-rehearsal.sh` is the lower-level command used by the preview script.
+Use it directly only when `DATABASE_URL` already points at an isolated
+database whose name contains `rehearsal`, and the SQLite file already lives
+under a directory named `rehearsal`. Set `NODE_OPTIONS=--experimental-sqlite`.
+On a rehearsal database, `--apply` also runs `scripts/rehearse-migrate.sh`.
+`--dry-run` does not.
 
 For the verified 17 December 2026 backup, the expected dry-run counts are 29
 linked proxies skipped, 25 active non-proxy rows, 32 archived Hermes-only
