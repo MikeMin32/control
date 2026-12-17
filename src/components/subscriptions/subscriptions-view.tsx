@@ -278,7 +278,8 @@ function SubscriptionForm({
         </Select>
       </Field>
       <Field label="Notes"><Input name="notes" defaultValue={row?.notes ?? ""} /></Field>
-      <Field label="Server">
+      <Field label="Inventory server">
+        <p className="mb-1 text-xs font-normal text-muted">Optional. Does not match by name.</p>
         <Select name="serverId" defaultValue={row?.serverId || serverId || ""}>
           <option value="">None</option>
           {servers.map((server) => <option key={server.id} value={server.id}>{server.name}</option>)}

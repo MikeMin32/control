@@ -12,6 +12,7 @@ export function Dialog({
   children,
   footer,
   scrollBody = false,
+  panelClassName,
 }: {
   open: boolean;
   onClose: () => void;
@@ -19,6 +20,7 @@ export function Dialog({
   children: React.ReactNode;
   footer?: React.ReactNode;
   scrollBody?: boolean;
+  panelClassName?: string;
 }) {
   React.useEffect(() => {
     if (!open) return;
@@ -45,6 +47,7 @@ export function Dialog({
         aria-label={title}
         className={cn(
           "relative z-10 w-full max-w-lg rounded-xl border border-line bg-surface shadow-soft",
+          panelClassName,
           scrollBody && "flex max-h-[calc(100dvh-2rem)] min-h-0 flex-col overflow-hidden",
         )}
       >

@@ -139,6 +139,9 @@ var init_proxies = __esm({
 });
 
 // src/lib/services/subscriptions.ts
+import {
+  Prisma
+} from "@prisma/client";
 function cleanName(value) {
   const name = value.trim();
   if (!name || name.length > 120) {
@@ -218,7 +221,7 @@ __export(subscription_rehearsal_apply_exports, {
   applyPlannedImports: () => applyPlannedImports,
   readInventory: () => readInventory
 });
-import { Prisma } from "@prisma/client";
+import { Prisma as Prisma2 } from "@prisma/client";
 async function readInventory(db) {
   const [proxies, drafts, activityEvents] = await Promise.all([
     db.proxy.findMany({ select: { id: true } }),
@@ -232,8 +235,8 @@ async function readInventory(db) {
   };
 }
 function failureCode(err) {
-  if (err instanceof Prisma.PrismaClientKnownRequestError) return err.code;
-  if (err instanceof Prisma.PrismaClientValidationError) return "validation";
+  if (err instanceof Prisma2.PrismaClientKnownRequestError) return err.code;
+  if (err instanceof Prisma2.PrismaClientValidationError) return "validation";
   return "unexpected";
 }
 async function applyPlannedImports(rows) {

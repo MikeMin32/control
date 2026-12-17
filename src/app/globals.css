@@ -53,6 +53,143 @@ body {
   src: local("IBM Plex Sans"), local("Segoe UI"), local("Helvetica Neue");
 }
 
+@keyframes server-led-activity {
+  0%,
+  17%,
+  37%,
+  68%,
+  100% {
+    opacity: 0.15;
+  }
+  22%,
+  25%,
+  76%,
+  81% {
+    opacity: 1;
+  }
+  29% {
+    opacity: 0.25;
+  }
+  32% {
+    opacity: 0.88;
+  }
+  90% {
+    opacity: 0.15;
+  }
+}
+
+.server-led {
+  animation: server-led-activity 3s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .server-led {
+    animation: none;
+    opacity: 0.82;
+  }
+}
+
+.server-card {
+  container-type: inline-size;
+}
+
+.server-rack {
+  width: 96px;
+}
+
+.server-row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 13px 0;
+}
+
+.server-info {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  align-items: center;
+  gap: 16px;
+}
+
+.server-expires {
+  font-size: 14px;
+  line-height: 1.45;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.server-days {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+}
+
+.server-renew {
+  margin-left: 7px;
+  flex: none;
+}
+
+.server-row:has(a:hover),
+.server-row:has(a:focus-visible) {
+  background: #f8fcfa;
+}
+
+.server-row:has(a:hover) .server-name,
+.server-row:has(a:focus-visible) .server-name {
+  color: #067656;
+}
+
+.server-row:has(a:hover) .server-arrow,
+.server-row:has(a:focus-visible) .server-arrow {
+  color: #008260;
+}
+
+@container (max-width: 570px) {
+  .server-rack {
+    width: 72px;
+  }
+
+  .server-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 6px 4px;
+  }
+
+  .server-info {
+    gap: 9px;
+  }
+
+  .server-name {
+    font-size: 15px;
+  }
+
+  .server-detail {
+    margin-top: 4px;
+    font-size: 12px;
+  }
+
+  .server-expires {
+    grid-column: 1;
+    grid-row: 2;
+    font-size: 12px;
+    text-align: left;
+  }
+
+  .server-days {
+    display: inline;
+    margin-top: 0;
+    margin-left: 7px;
+  }
+
+  .server-renew {
+    grid-column: 2;
+    grid-row: 1 / 3;
+    align-self: center;
+    margin-left: 0;
+  }
+}
+
 @layer components {
   .page-title {
     @apply text-[28px] font-semibold tracking-tight text-ink;

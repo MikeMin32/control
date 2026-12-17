@@ -621,6 +621,7 @@ function revalidateSubscriptionViews() {
   revalidatePath("/dashboard");
   revalidatePath("/subscriptions");
   revalidatePath("/activity");
+  revalidatePath("/", "layout");
 }
 
 export async function setPrivacyModeAction(enabled: boolean) {
@@ -640,6 +641,38 @@ export async function createSubscriptionAction(input: subscriptions.Subscription
     await assertSameOrigin();
     const user = await requireUser();
     await subscriptions.createSubscription(input, user.id);
+    revalidateSubscriptionViews();
+    return { ok: true as const };
+  } catch (err) {
+    return toActionResult(err);
+  }
+}
+
+export async function renewSubscriptionAction(
+  id: string,
+  expirationDate: string,
+  expectedUpdatedAt: string,
+) {
+  try {
+    await assertSameOrigin();
+    const user = await requireUser();
+    await subscriptions.renewSubscription(id, expirationDate, user.id, expectedUpdatedAt);
+    revalidateSubscriptionViews();
+    return { ok: true as const };
+  } catch (err) {
+    return toActionResult(err);
+  }
+}
+
+export async function linkSubscriptionServerAction(
+  id: string,
+  serverId: string | null,
+  expectedUpdatedAt: string,
+) {
+  try {
+    await assertSameOrigin();
+    const user = await requireUser();
+    await subscriptions.linkSubscriptionServer(id, serverId, user.id, expectedUpdatedAt);
     revalidateSubscriptionViews();
     return { ok: true as const };
   } catch (err) {
