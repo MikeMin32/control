@@ -4,6 +4,7 @@ import {
   calendarToday,
   daysUntil,
   inDashboardWindow,
+  inRenewalWindow,
   machineCountLabel,
   remainingLabel,
   renewalTone,
@@ -28,6 +29,23 @@ export type RenewalItem = {
   tone: RenewalTone;
 };
 
+export type RenewalCategory = "proxy" | "server" | "dolphin" | "domain" | "device" | "subscription" | "other";
+
+export type RenewalEvent = {
+  id: string;
+  source: "proxy" | "subscription";
+  href: string;
+  category: RenewalCategory;
+  title: string;
+  subtitle: string;
+  date: string;
+  dateLabel: string;
+  days: number;
+  label: string;
+  tone: RenewalTone;
+  updatedAt: string;
+};
+
 export type DashboardData = {
   generatedAt: string;
   timezone: string;
@@ -37,6 +55,7 @@ export type DashboardData = {
   dolphin: { total: number; linked: number; unlinked: number };
   subscriptions: { total: number; active: number; paused: number };
   renewals: { total: number; items: RenewalItem[] };
+  events: RenewalEvent[];
   servers: {
     id: string;
     name: string;
@@ -145,6 +164,7 @@ export async function loadDashboard(now = new Date()): Promise<DashboardData> {
         reminderName: true,
         ip: true,
         renewalDate: true,
+        updatedAt: true,
         assignments: {
           where: { endedAt: null },
           select: { machine: { select: { vmid: true } } },
@@ -160,6 +180,7 @@ export async function loadDashboard(now = new Date()): Promise<DashboardData> {
         category: true,
         planName: true,
         expirationDate: true,
+        updatedAt: true,
       },
     }),
     prisma.subscription.findMany({
@@ -213,34 +234,58 @@ export async function loadDashboard(now = new Date()): Promise<DashboardData> {
   const subCount = (status: string) =>
     subscriptionGroups.find((row) => row.status === status)?._count._all ?? 0;
 
-  const renewals = [
+  const events: RenewalEvent[] = [
     ...proxies.flatMap((proxy) => {
+      const iso = proxy.renewalDate ? formatCalendarDate(proxy.renewalDate) : null;
+      const days = daysUntil(today, iso);
+      if (!iso || days === null) return [];
       const vmid = proxy.assignments[0]?.machine.vmid;
       const title = proxy.reminderName?.trim() || (vmid ? `VM ${vmid}` : "Proxy");
-      const row = renewalFrom(
-        proxy.id,
-        "/proxies",
-        "proxy",
+      return [{
+        id: proxy.id,
+        source: "proxy" as const,
+        href: "/proxies",
+        category: "proxy" as const,
         title,
-        vmid ? `Proxy · VM ${vmid}` : "Proxy",
-        proxy.renewalDate,
-        today,
-      );
-      return row ? [row] : [];
+        subtitle: vmid ? `Proxy · VM ${vmid}` : "Proxy",
+        date: iso,
+        dateLabel: formatCalendarDateLong(proxy.renewalDate),
+        days,
+        label: remainingLabel(days),
+        tone: renewalTone(days),
+        updatedAt: proxy.updatedAt.toISOString(),
+      }];
     }),
     ...subscriptions.flatMap((subscription) => {
-      const row = renewalFrom(
-        subscription.id,
-        `/subscriptions?id=${subscription.id}`,
-        renewalKind(subscription.category),
-        subscription.displayName,
-        categoryLabel(subscription.category, subscription.planName),
-        subscription.expirationDate,
-        today,
-      );
-      return row ? [row] : [];
+      const iso = subscription.expirationDate ? formatCalendarDate(subscription.expirationDate) : null;
+      const days = daysUntil(today, iso);
+      if (!iso || days === null) return [];
+      return [{
+        id: subscription.id,
+        source: "subscription" as const,
+        href: `/subscriptions?id=${subscription.id}`,
+        category: renewalCategory(subscription.category),
+        title: subscription.displayName,
+        subtitle: categoryLabel(subscription.category, subscription.planName),
+        date: iso,
+        dateLabel: formatCalendarDateLong(subscription.expirationDate),
+        days,
+        label: remainingLabel(days),
+        tone: renewalTone(days),
+        updatedAt: subscription.updatedAt.toISOString(),
+      }];
     }),
-  ].sort((a, b) => (a.date ?? "").localeCompare(b.date ?? "") || a.title.localeCompare(b.title));
+  ].sort((a, b) => a.date.localeCompare(b.date) || a.title.localeCompare(b.title) || a.id.localeCompare(b.id));
+  const windowed = events.filter((event) => inRenewalWindow(event.days, 7));
+  const renewals = windowed.map((event) => renewalFrom(
+    event.id,
+    event.href,
+    event.category === "server" || event.category === "dolphin" || event.category === "proxy" ? event.category : "subscription",
+    event.title,
+    event.subtitle,
+    new Date(`${event.date}T00:00:00.000Z`),
+    today,
+  )).filter((item): item is RenewalItem => item !== null);
 
   return {
     generatedAt: now.toISOString(),
@@ -263,6 +308,7 @@ export async function loadDashboard(now = new Date()): Promise<DashboardData> {
       paused: subCount("PAUSED"),
     },
     renewals: { total: renewals.length, items: renewals.slice(0, 7) },
+    events,
     servers: sideSubscriptions
       .filter((row) => row.category === "SERVER")
       .sort(byExpiration)
@@ -313,11 +359,23 @@ export async function loadDashboard(now = new Date()): Promise<DashboardData> {
   };
 }
 
-function renewalKind(category: SubscriptionCategory): RenewalItem["kind"] {
-  if (category === "SERVER") return "server";
-  if (category === "DOLPHIN") return "dolphin";
-  if (category === "PROXY_RECORD") return "proxy";
-  return "subscription";
+function renewalCategory(category: SubscriptionCategory): RenewalCategory {
+  switch (category) {
+    case "SERVER":
+      return "server";
+    case "DOLPHIN":
+      return "dolphin";
+    case "DEVICE":
+      return "device";
+    case "DOMAIN":
+      return "domain";
+    case "PROXY_RECORD":
+      return "proxy";
+    case "GENERIC":
+      return "subscription";
+    default:
+      return "other";
+  }
 }
 
 function byExpiration<T extends { expirationDate: Date | null; displayName: string }>(
@@ -371,11 +429,11 @@ export async function countUpcomingRenewals(now = new Date()): Promise<number> {
         kind: "VM",
         billingStatus: "ACTIVE",
         availability: { in: ["AVAILABLE", "ASSIGNED"] },
-        renewalDate: { lte: horizon },
+        renewalDate: { lt: horizon },
       },
     }),
     prisma.subscription.count({
-      where: { status: "ACTIVE", expirationDate: { lte: horizon } },
+      where: { status: "ACTIVE", expirationDate: { lt: horizon } },
     }),
   ]);
   return proxies + subscriptions;
@@ -393,6 +451,11 @@ export function redactDashboard(data: DashboardData, privacy: boolean): Dashboar
         subtitle: privacyName(item.subtitle),
       })),
     },
+    events: data.events.map((event) => ({
+      ...event,
+      title: privacyName(event.title),
+      subtitle: privacyName(event.subtitle),
+    })),
     servers: data.servers.map((server) => ({ ...server, name: privacyName(server.name) })),
     inventoryServers: data.inventoryServers.map((server) => ({
       ...server,

@@ -1,8 +1,8 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useMemo, useState, useTransition } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { Plus } from "lucide-react";
 import type {
   DolphinAccount,
@@ -30,6 +30,9 @@ import {
   AVAILABILITY_PILL,
   BILLING_LABELS,
 } from "@/lib/labels";
+import { matchesDateWindow } from "@/lib/calendar";
+import { compareMissingLast, naturalCompare, readChoice, readDateWindow, readDirection } from "@/lib/table-query";
+import { SortHeader } from "@/components/ui/sort-header";
 import { cn, formatCalendarDate, formatCalendarDateLong } from "@/lib/utils";
 
 type AssignableMachine = {
@@ -74,6 +77,7 @@ type Row = Proxy & {
 };
 
 export function ProxiesView({
+  today,
   tab,
   proxies,
   pendingCancellations,
@@ -82,6 +86,7 @@ export function ProxiesView({
   drafts,
   startAdd = false,
 }: {
+  today: string;
   tab: ProxyTab;
   proxies: Row[];
   pendingCancellations: Proxy[];
@@ -97,15 +102,56 @@ export function ProxiesView({
   const [editRow, setEditRow] = useState<Row | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
-  const [filter, setFilter] = useState("ALL");
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const params = useSearchParams();
+  const availability = readChoice(params.get("availability"), ["ALL", "AVAILABLE", "ASSIGNED", "RETIRED"] as const, "ALL");
+  const billing = readChoice(params.get("billing"), ["", "ACTIVE", "CANCELLATION_PENDING", "CANCELLED", "UNKNOWN"] as const, "");
+  const due = readDateWindow(params.get("due"));
+  const country = params.get("country") || "";
+  const sort = readChoice(params.get("sort"), ["", "ip", "provider", "availability", "billing", "renewal", "country", "assigned"] as const, "");
+  const direction = readDirection(params.get("dir"));
+  const countries = useMemo(() => [...new Set(proxies.map((proxy) => proxy.country).filter((value): value is string => Boolean(value)))].sort(), [proxies]);
+  const shown = useMemo(() => sortProxies(proxies, { availability, billing, due, country, sort, direction, today }), [proxies, availability, billing, due, country, sort, direction, today]);
+  const activeFilters = Number(availability !== "ALL") + Number(Boolean(billing)) + Number(Boolean(due)) + Number(Boolean(country)) + Number(Boolean(sort));
 
-  const shown =
-    filter === "ALL"
-      ? proxies
-      : proxies.filter((p) => p.availability === filter);
+  function replace(next: { availability?: string; billing?: string; due?: string; country?: string; sort?: string; dir?: string; reset?: boolean }) {
+    const sp = new URLSearchParams(params.toString());
+    if (next.reset) ["availability", "billing", "due", "country", "sort", "dir"].forEach((key) => sp.delete(key));
+    if (next.availability !== undefined) {
+      if (next.availability === "ALL") sp.delete("availability");
+      else sp.set("availability", next.availability);
+    }
+    if (next.billing !== undefined) {
+      if (!next.billing) sp.delete("billing");
+      else sp.set("billing", next.billing);
+    }
+    if (next.due !== undefined) {
+      if (!next.due) sp.delete("due");
+      else sp.set("due", next.due);
+    }
+    if (next.country !== undefined) {
+      if (!next.country) sp.delete("country");
+      else sp.set("country", next.country);
+    }
+    if (next.sort !== undefined) {
+      if (!next.sort) {
+        sp.delete("sort");
+        sp.delete("dir");
+      } else {
+        sp.set("sort", next.sort);
+        sp.set("dir", next.dir ?? direction);
+      }
+    }
+    const query = sp.toString();
+    router.replace(query ? `/proxies?${query}` : "/proxies", { scroll: false });
+  }
+
+  function toggleSort(key: string) {
+    if (sort !== key) replace({ sort: key, dir: "asc" });
+    else replace({ sort: key, dir: direction === "asc" ? "desc" : "asc" });
+  }
 
   function setTab(next: ProxyTab) {
-    setFilter("ALL");
     setError(null);
     router.push(next === "vm" ? "/proxies" : "/proxies?tab=dolphin");
   }
@@ -212,43 +258,51 @@ export function ProxiesView({
         </div>
       ) : null}
 
-      <div className="flex flex-wrap gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         {["ALL", "AVAILABLE", "ASSIGNED", "RETIRED"].map((f) => (
           <button
             key={f}
             type="button"
             className={cn(
               "rounded-slate border px-3 py-2 text-sm transition",
-              filter === f
+              availability === f
                 ? "border-transparent bg-sidebar-active font-medium text-ink"
                 : "border-line bg-surface text-muted hover:bg-sidebar/80",
             )}
-            onClick={() => setFilter(f)}
+            onClick={() => replace({ availability: f })}
           >
             {f === "ALL"
               ? "All"
               : AVAILABILITY_LABELS[f as keyof typeof AVAILABILITY_LABELS]}
           </button>
         ))}
+        <div className="hidden flex-wrap gap-2 sm:flex">
+          <ProxyFilters billing={billing} due={due} country={country} countries={countries} onBilling={(value) => replace({ billing: value })} onDue={(value) => replace({ due: value })} onCountry={(value) => replace({ country: value })} />
+        </div>
+        <button type="button" className="rounded-lg border border-line px-3 py-2 text-sm sm:hidden" onClick={() => setFiltersOpen(true)}>
+          Filters{activeFilters ? ` (${activeFilters})` : ""}
+        </button>
+        <button type="button" className="text-sm text-muted hover:text-ink" onClick={() => replace({ reset: true })}>Reset</button>
+        <span className="text-sm text-muted">{shown.length} of {proxies.length}</span>
       </div>
 
       <div className="overflow-x-auto rounded-xl border border-line bg-surface">
         <table className="min-w-full text-left text-sm">
           <thead className="table-head">
             <tr>
-              <th className="px-4 py-3 font-medium">IP</th>
-              <th className="px-4 py-3 font-medium">Provider</th>
-              <th className="px-4 py-3 font-medium">Availability</th>
-              <th className="px-4 py-3 font-medium">Billing</th>
+              <SortHeader className="px-4 py-3 text-left text-sm" label="IP" active={sort === "ip"} direction={direction} onClick={() => toggleSort("ip")} />
+              <SortHeader className="px-4 py-3 text-left text-sm" label="Provider" active={sort === "provider"} direction={direction} onClick={() => toggleSort("provider")} />
+              <SortHeader className="px-4 py-3 text-left text-sm" label="Availability" active={sort === "availability"} direction={direction} onClick={() => toggleSort("availability")} />
+              <SortHeader className="px-4 py-3 text-left text-sm" label="Billing" active={sort === "billing"} direction={direction} onClick={() => toggleSort("billing")} />
               {tab === "vm" ? (
                 <>
                   <th className="px-4 py-3 font-medium">Dolphin</th>
-                  <th className="px-4 py-3 font-medium">Assigned to</th>
+                  <SortHeader className="px-4 py-3 text-left text-sm" label="Assigned to" active={sort === "assigned"} direction={direction} onClick={() => toggleSort("assigned")} />
                 </>
               ) : (
                 <th className="px-4 py-3 font-medium">Connection Dolphin</th>
               )}
-              <th className="px-4 py-3 font-medium">Renewal</th>
+              <SortHeader className="px-4 py-3 text-left text-sm" label="Renewal" active={sort === "renewal"} direction={direction} onClick={() => toggleSort("renewal")} />
               <th className="px-4 py-3 font-medium" />
             </tr>
           </thead>
@@ -259,7 +313,9 @@ export function ProxiesView({
                   colSpan={tab === "vm" ? 8 : 7}
                   className="px-4 py-8 text-center text-sm text-muted"
                 >
-                  No {tab === "vm" ? "VM" : "Dolphin"} proxies yet.
+                  {proxies.length === 0
+                    ? `No ${tab === "vm" ? "VM" : "Dolphin"} proxies yet.`
+                    : "No results. Try another filter or use Reset."}
                 </td>
               </tr>
             ) : (
@@ -703,8 +759,118 @@ export function ProxiesView({
           </form>
         ) : null}
       </Dialog>
+      <Dialog open={filtersOpen} onClose={() => setFiltersOpen(false)} title="Filters" panelClassName="max-sm:h-[100dvh] max-sm:max-w-none max-sm:rounded-none">
+        <div className="grid gap-3">
+          <ProxyFilters billing={billing} due={due} country={country} countries={countries} onBilling={(value) => replace({ billing: value })} onDue={(value) => replace({ due: value })} onCountry={(value) => replace({ country: value })} />
+          <label className="grid gap-1 text-sm">
+            Sort
+            <Select value={sort ? `${sort}:${direction}` : ""} onChange={(event) => {
+              if (!event.target.value) replace({ sort: "" });
+              else {
+                const [key, dir] = event.target.value.split(":");
+                replace({ sort: key, dir });
+              }
+            }}>
+              <option value="">Default order</option>
+              <option value="ip:asc">IP A–Z</option>
+              <option value="provider:asc">Provider A–Z</option>
+              <option value="renewal:asc">Renewal, earliest first</option>
+              <option value="renewal:desc">Renewal, latest first</option>
+              <option value="availability:asc">Availability</option>
+              <option value="billing:asc">Billing</option>
+              {tab === "vm" ? <option value="assigned:asc">Assigned VM</option> : null}
+            </Select>
+          </label>
+        </div>
+      </Dialog>
     </div>
   );
+}
+
+function ProxyFilters({
+  billing, due, country, countries, onBilling, onDue, onCountry,
+}: {
+  billing: string;
+  due: string;
+  country: string;
+  countries: string[];
+  onBilling: (value: string) => void;
+  onDue: (value: string) => void;
+  onCountry: (value: string) => void;
+}) {
+  return (
+    <>
+      <Select aria-label="Billing status" value={billing} onChange={(event) => onBilling(event.target.value)}>
+        <option value="">Any billing status</option>
+        {Object.entries(BILLING_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+      </Select>
+      <Select aria-label="Renewal date" value={due} onChange={(event) => onDue(event.target.value)}>
+        <option value="">Any date</option>
+        <option value="overdue">Overdue</option>
+        <option value="today">Today</option>
+        <option value="7">Next 7 days</option>
+        <option value="14">Next 14 days</option>
+        <option value="30">Next 30 days</option>
+        <option value="none">No date</option>
+      </Select>
+      {countries.length > 0 ? (
+        <Select aria-label="Country" value={country} onChange={(event) => onCountry(event.target.value)}>
+          <option value="">Any country</option>
+          {countries.map((value) => <option key={value} value={value}>{value}</option>)}
+        </Select>
+      ) : null}
+    </>
+  );
+}
+
+function proxyIso(value: Date | string | null | undefined): string | null {
+  if (!value) return null;
+  const iso = formatCalendarDate(value);
+  return iso === "—" ? null : iso;
+}
+
+function sortProxies(proxies: Row[], query: {
+  availability: string;
+  billing: string;
+  due: string;
+  country: string;
+  sort: string;
+  direction: "asc" | "desc";
+  today: string;
+}): Row[] {
+  const filtered = proxies.filter((proxy, index) => {
+    void index;
+    if (query.availability !== "ALL" && proxy.availability !== query.availability) return false;
+    if (query.billing && proxy.billingStatus !== query.billing) return false;
+    if (query.country && proxy.country !== query.country) return false;
+    if (!matchesDateWindow(proxyIso(proxy.renewalDate), query.today, readDateWindow(query.due))) return false;
+    return true;
+  });
+  const indexed = filtered.map((proxy) => ({ proxy, index: proxies.indexOf(proxy) }));
+  indexed.sort((left, right) => {
+    const tie = left.index - right.index;
+    if (!query.sort) return tie;
+    const sign = query.direction;
+    if (query.sort === "renewal") return compareMissingLast(proxyIso(left.proxy.renewalDate), proxyIso(right.proxy.renewalDate), sign) || tie;
+    if (query.sort === "assigned") {
+      const a = left.proxy.assignments[0]?.machine.vmid;
+      const b = right.proxy.assignments[0]?.machine.vmid;
+      if (a === undefined && b === undefined) return tie;
+      if (a === undefined) return 1;
+      if (b === undefined) return -1;
+      return (sign === "asc" ? 1 : -1) * (a - b) || tie;
+    }
+    const value = (row: Row) => {
+      if (query.sort === "ip") return row.ip;
+      if (query.sort === "provider") return row.provider;
+      if (query.sort === "availability") return row.availability;
+      if (query.sort === "billing") return row.billingStatus;
+      return row.country ?? "";
+    };
+    if (query.sort === "country") return compareMissingLast(left.proxy.country, right.proxy.country, sign) || tie;
+    return (sign === "asc" ? 1 : -1) * naturalCompare(value(left.proxy), value(right.proxy)) || tie;
+  });
+  return indexed.map((item) => item.proxy);
 }
 
 function machineChoices(machines: AssignableMachine[], row: Row): AssignableMachine[] {
