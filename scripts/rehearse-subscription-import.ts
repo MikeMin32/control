@@ -72,12 +72,16 @@ async function main() {
     throw new Error("Refusing to run without exactly one of --dry-run or --apply");
   }
   const sqlitePath = option("--sqlite");
-  assertRehearsalDatabase(process.env.DATABASE_URL ?? "");
+  const production = flag("--production");
+  if (!production) assertRehearsalDatabase(process.env.DATABASE_URL ?? "");
+  else if (!/^postgres(ql)?:\/\//.test(process.env.DATABASE_URL ?? "")) {
+    throw new Error("Refusing an unreadable database URL");
+  }
   const env = process.env as Record<string, string | undefined>;
   if (!env.NODE_ENV) env.NODE_ENV = "production";
 
-  const sqliteBefore = readSqliteCounts(sqlitePath);
-  const items = readHermesItems(sqlitePath);
+  const sqliteBefore = readSqliteCounts(sqlitePath, production);
+  const items = readHermesItems(sqlitePath, production);
   const { prisma } = await import("../src/lib/db");
   const { applyPlannedImports, readInventory } = await import(
     "../src/lib/services/subscription-rehearsal-apply"
@@ -108,7 +112,7 @@ async function main() {
     failures = applied.failures;
   }
 
-  const sqliteAfter = readSqliteCounts(sqlitePath);
+  const sqliteAfter = readSqliteCounts(sqlitePath, production);
   const after = await readInventory(prisma);
   const [subscriptions, subscriptionsWithServer, subscriptionsWithDolphin] = await Promise.all([
     prisma.subscription.count(),

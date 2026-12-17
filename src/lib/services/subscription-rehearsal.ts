@@ -102,6 +102,18 @@ export function assertRehearsalDatabase(url: string): void {
   }
 }
 
+export function resolveImportSqlite(filePath: string, production = false): string {
+  if (!production) return assertRehearsalSqlite(filePath);
+  if (!path.isAbsolute(filePath)) {
+    throw new Error("Refusing a relative Hermes database path");
+  }
+  const lexical = path.resolve(filePath);
+  if (!fs.existsSync(lexical)) {
+    throw new Error("Hermes database does not exist");
+  }
+  return fs.realpathSync(lexical);
+}
+
 export function assertRehearsalSqlite(filePath: string): string {
   if (!path.isAbsolute(filePath)) {
     throw new Error("Refusing a relative Hermes database path");
@@ -151,8 +163,8 @@ function normalize(value: string): string {
   return value.trim().toLowerCase();
 }
 
-function openReadonly(filePath: string): SqliteDatabase {
-  const resolved = assertRehearsalSqlite(filePath);
+function openReadonly(filePath: string, production = false): SqliteDatabase {
+  const resolved = resolveImportSqlite(filePath, production);
   const specifier = "node:sqlite";
   const loaded = require(specifier) as {
     DatabaseSync: new (file: string, options?: { readOnly?: boolean }) => SqliteDatabase;
@@ -160,8 +172,8 @@ function openReadonly(filePath: string): SqliteDatabase {
   return new loaded.DatabaseSync(resolved, { readOnly: true });
 }
 
-export function readHermesItems(filePath: string): HermesRehearsalItem[] {
-  const db = openReadonly(filePath);
+export function readHermesItems(filePath: string, production = false): HermesRehearsalItem[] {
+  const db = openReadonly(filePath, production);
   try {
     const rows = db
       .prepare(
@@ -187,11 +199,14 @@ export function readHermesItems(filePath: string): HermesRehearsalItem[] {
   }
 }
 
-export function readSqliteCounts(filePath: string): {
+export function readSqliteCounts(
+  filePath: string,
+  production = false,
+): {
   expirationItems: number;
   sentReminders: number;
 } {
-  const db = openReadonly(filePath);
+  const db = openReadonly(filePath, production);
   try {
     const tables = db
       .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")

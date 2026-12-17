@@ -46,9 +46,19 @@ observations about that backup, not rules in the importer.
 1. Keep the verified PostgreSQL, SQLite, and configuration backups.
 2. Deploy VM Control and run `prisma migrate deploy`. The migration only adds
    `User.privacyMode` and the empty `Subscription` table.
-3. Run the import once against the production database, using the same command
-   with the production URL only after the dry run has been accepted. Run it
-   again and confirm it creates nothing.
+3. Import only after that dry run has been accepted. The command above refuses
+   the production database. The production command is explicit:
+
+   ```bash
+   # DATABASE_URL is the application's existing database URL. Do not print it.
+   sh scripts/stage3-rehearsal.sh \
+     --sqlite /var/lib/hermes-relay/hermes.db --dry-run --production
+   sh scripts/stage3-rehearsal.sh \
+     --sqlite /var/lib/hermes-relay/hermes.db --apply --production
+   ```
+
+   Run the apply command again and confirm it creates nothing. SQLite is opened
+   read-only. Do not add `--production` while testing an isolated copy.
 4. Deploy Hermes. On startup it pulls subscriptions and attaches each imported
    row to the existing local id. Previously sent reminders stay on that id.
 5. Confirm one date change from Telegram, one from VM Control, an archive, and

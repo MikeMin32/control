@@ -15,6 +15,7 @@ import {
   assertRehearsalDatabase,
   assertRehearsalSqlite,
   planSubscriptionImport,
+  resolveImportSqlite,
   readHermesItems,
   type HermesRehearsalItem,
 } from "../src/lib/services/subscription-rehearsal";
@@ -57,6 +58,11 @@ describe("rehearsal guards", () => {
       /production Hermes database/,
     );
     expect(() => assertRehearsalSqlite("/tmp/hermes.db")).toThrow(/outside the rehearsal/);
+    const copy = path.join(os.tmpdir(), `hermes-import-${process.pid}.db`);
+    fs.writeFileSync(copy, "");
+    expect(() => resolveImportSqlite(copy)).toThrow(/outside the rehearsal/);
+    expect(resolveImportSqlite(copy, true)).toBe(fs.realpathSync(copy));
+    fs.unlinkSync(copy);
   });
 });
 

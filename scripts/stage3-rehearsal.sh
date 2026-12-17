@@ -6,16 +6,19 @@ cd "$(dirname "$0")/.."
 
 mode="--dry-run"
 sqlite=""
+production=""
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --apply) mode="--apply" ;;
     --dry-run) mode="--dry-run" ;;
+    --production) production="--production" ;;
     --sqlite)
       sqlite="${2:-}"
       shift
       ;;
     *)
       echo "Usage: DATABASE_URL=postgresql://.../vmcontrol_rehearsal $0 --sqlite /absolute/rehearsal/hermes.db [--dry-run|--apply]" >&2
+      echo "Production import, only after the isolated dry run: add --production. The default refuses a production database." >&2
       exit 2
       ;;
   esac
@@ -27,7 +30,9 @@ if [ -z "$sqlite" ]; then
   exit 2
 fi
 
-npx tsx scripts/assert-rehearsal-database.ts
-sh scripts/rehearse-migrate.sh
+if [ -z "$production" ]; then
+  npx tsx scripts/assert-rehearsal-database.ts
+  sh scripts/rehearse-migrate.sh
+fi
 NODE_OPTIONS="${NODE_OPTIONS:-} --experimental-sqlite" \
-  npx tsx scripts/rehearse-subscription-import.ts --sqlite "$sqlite" "$mode"
+  npx tsx scripts/rehearse-subscription-import.ts --sqlite "$sqlite" "$mode" $production
