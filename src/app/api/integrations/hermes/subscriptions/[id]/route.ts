@@ -26,7 +26,13 @@ export async function PATCH(req: Request, context: { params: Promise<{ id: strin
   }
   try {
     const current = await prisma.subscription.findUnique({ where: { id } });
-    if (!current || current.status === "ARCHIVED" || current.status === "CANCELLED") {
+    if (!current) {
+      return NextResponse.json({ error: "Not found" }, { status: 404 });
+    }
+    const restoring =
+      (current.status === "ARCHIVED" || current.status === "CANCELLED") &&
+      (body.status === "ACTIVE" || body.status === "PAUSED");
+    if ((current.status === "ARCHIVED" || current.status === "CANCELLED") && !restoring) {
       return NextResponse.json({ error: "Not found" }, { status: 404 });
     }
     if (

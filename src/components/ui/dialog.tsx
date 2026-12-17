@@ -45,7 +45,7 @@ export function Dialog({
         aria-label={title}
         className={cn(
           "relative z-10 w-full max-w-lg rounded-xl border border-line bg-surface shadow-soft",
-          scrollBody && "flex max-h-full flex-col",
+          scrollBody && "flex max-h-[calc(100dvh-2rem)] min-h-0 flex-col overflow-hidden",
         )}
       >
         <header className="flex items-center justify-between border-b border-line px-5 py-4">
@@ -58,7 +58,7 @@ export function Dialog({
           {children}
         </div>
         {footer ? (
-          <footer className="flex justify-end gap-2 border-t border-line px-5 py-3">
+          <footer className="flex shrink-0 justify-end gap-2 border-t border-line px-5 py-3">
             {footer}
           </footer>
         ) : null}

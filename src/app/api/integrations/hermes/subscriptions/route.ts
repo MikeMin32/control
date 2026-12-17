@@ -24,7 +24,6 @@ export async function GET(req: Request) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
   const rows = await prisma.subscription.findMany({
-    where: { status: { in: ["ACTIVE", "PAUSED"] } },
     orderBy: { updatedAt: "asc" },
   });
   return NextResponse.json(rows.map(toHermesSubscription));

@@ -185,9 +185,14 @@ export function SubscriptionsView({
           </tbody>
         </table>
       </div>
-      <Dialog open={adding} scrollBody title="Add subscription" onClose={() => setAdding(false)}>
+      <Dialog
+        open={adding}
+        scrollBody
+        title="Add subscription"
+        onClose={() => setAdding(false)}
+        footer={<Button type="submit" form="subscription-form" variant="primary" disabled={pending}>Create</Button>}
+      >
         <SubscriptionForm
-          pending={pending}
           servers={servers}
           dolphins={dolphins}
           serverId={initial.server}
@@ -196,18 +201,18 @@ export function SubscriptionsView({
         />
       </Dialog>
       <Dialog open={Boolean(editing)} scrollBody title="Subscription" onClose={() => setEditing(null)} footer={editing ? (
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap items-center justify-end gap-2">
           <Button variant="secondary" disabled={pending} onClick={() => changeStatus(editing, editing.status === "PAUSED" ? "ACTIVE" : "PAUSED")}>
             {editing.status === "PAUSED" ? "Restore" : "Pause"}
           </Button>
           <Button variant="secondary" disabled={pending} onClick={() => changeStatus(editing, editing.status === "ARCHIVED" ? "ACTIVE" : "ARCHIVED")}>
             {editing.status === "ARCHIVED" ? "Restore" : "Archive"}
           </Button>
+          <Button type="submit" form="subscription-form" variant="primary" disabled={pending}>Save</Button>
         </div>
       ) : null}>
         {editing ? (
           <SubscriptionForm
-            pending={pending}
             servers={servers}
             dolphins={dolphins}
             row={editing}
@@ -232,7 +237,6 @@ export function SubscriptionsView({
 
 function SubscriptionForm({
   row,
-  pending,
   servers,
   dolphins,
   serverId,
@@ -240,7 +244,6 @@ function SubscriptionForm({
   onSubmit,
 }: {
   row?: SubscriptionRow;
-  pending: boolean;
   servers: { id: string; name: string }[];
   dolphins: { id: string; name: string }[];
   serverId?: string;
@@ -248,7 +251,7 @@ function SubscriptionForm({
   onSubmit: (form: FormData) => void;
 }) {
   return (
-    <form className="grid gap-3" onSubmit={(event) => { event.preventDefault(); onSubmit(new FormData(event.currentTarget)); }}>
+    <form id="subscription-form" className="grid gap-3" onSubmit={(event) => { event.preventDefault(); onSubmit(new FormData(event.currentTarget)); }}>
       <Field label="Name"><Input name="displayName" defaultValue={row?.displayName} required /></Field>
       <Field label="Category">
         <Select name="category" defaultValue={row?.category || (serverId ? "SERVER" : dolphinAccountId ? "DOLPHIN" : "GENERIC")}>
@@ -287,7 +290,6 @@ function SubscriptionForm({
           {dolphins.map((account) => <option key={account.id} value={account.id}>{account.name}</option>)}
         </Select>
       </Field>
-      <Button type="submit" variant="primary" disabled={pending}>{row ? "Save" : "Create"}</Button>
     </form>
   );
 }

@@ -35,11 +35,24 @@ psql "$admin" --set=ON_ERROR_STOP=1 --command="CREATE DATABASE \"${scratch}\"" >
 pg_restore --dbname="$scratch_url" --no-owner --no-privileges "$file" >/dev/null
 source_settings="$(psql "$url" --tuples-only --no-align --command='SELECT COUNT(*) FROM "AppSettings"')"
 restored_settings="$(psql "$scratch_url" --tuples-only --no-align --command='SELECT COUNT(*) FROM "AppSettings"')"
+count_sql=$(cat <<'SQL'
+SELECT
+  (SELECT COUNT(*) FROM "Server") || ',' ||
+  (SELECT COUNT(*) FROM "Machine") || ',' ||
+  (SELECT COUNT(*) FROM "Proxy") || ',' ||
+  (SELECT COUNT(*) FROM "DolphinAccount") || ',' ||
+  (SELECT COUNT(*) FROM "Subscription") || ',' ||
+  (SELECT COUNT(*) FROM "Machine" m JOIN "Server" s ON s.id = m."serverId")
+SQL
+)
+source_counts="$(psql "$url" --tuples-only --no-align --command="$count_sql")"
+restored_counts="$(psql "$scratch_url" --tuples-only --no-align --command="$count_sql")"
 psql "$admin" --command="DROP DATABASE IF EXISTS \"${scratch}\"" >/dev/null
 
-if [[ "$source_settings" != "$restored_settings" ]]; then
+if [[ "$source_settings" != "$restored_settings" || "$source_counts" != "$restored_counts" ]]; then
   echo "Restore verification failed." >&2
   exit 4
 fi
 
-printf 'backup=%s\nchecksum=%s\nsettings=%s\nverified=restored\n' "$file" "$checksum" "$source_settings"
+printf 'backup=%s\nchecksum=%s\nsettings=%s\nserver_machine_proxy_dolphin_subscription_linked=%s\nverified=restored\n' \
+  "$file" "$checksum" "$source_settings" "$source_counts"

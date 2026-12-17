@@ -155,6 +155,7 @@ export async function loadDashboard(now = new Date()): Promise<DashboardData> {
         id: true,
         displayName: true,
         category: true,
+        planName: true,
         expirationDate: true,
         serverId: true,
         dolphinAccountId: true,
@@ -199,7 +200,7 @@ export async function loadDashboard(now = new Date()): Promise<DashboardData> {
         `/subscriptions?id=${subscription.id}`,
         subscription.serverId ? "server" : subscription.dolphinAccountId ? "dolphin" : "subscription",
         subscription.displayName,
-        categoryLabel(subscription.category),
+        categoryLabel(subscription.category, subscription.planName),
         subscription.expirationDate,
         today,
       );
@@ -257,23 +258,26 @@ export async function loadDashboard(now = new Date()): Promise<DashboardData> {
   };
 }
 
-function categoryLabel(category: SubscriptionCategory): string {
-  switch (category) {
-    case "SERVER":
-      return "Server";
-    case "DOLPHIN":
-      return "Dolphin";
-    case "DEVICE":
-      return "Device";
-    case "DOMAIN":
-      return "Domain";
-    case "PROXY_RECORD":
-      return "Proxy";
-    case "GENERIC":
-      return "Subscription";
-    default:
-      return "Other";
-  }
+function categoryLabel(category: SubscriptionCategory, planName?: string | null): string {
+  const base = (() => {
+    switch (category) {
+      case "SERVER":
+        return "Server";
+      case "DOLPHIN":
+        return "Dolphin";
+      case "DEVICE":
+        return "Device";
+      case "DOMAIN":
+        return "Domain";
+      case "PROXY_RECORD":
+        return "Proxy";
+      case "GENERIC":
+        return "Subscription";
+      default:
+        return "Other";
+    }
+  })();
+  return planName ? `${base} · ${planName}` : base;
 }
 
 function activitySource(metadata: unknown): string {
@@ -283,6 +287,27 @@ function activitySource(metadata: unknown): string {
     if (source === "vm-control") return "VM Control";
   }
   return "VM Control";
+}
+
+export async function countUpcomingRenewals(now = new Date()): Promise<number> {
+  const settings = await prisma.appSettings.findUnique({ where: { id: 1 } });
+  const today = calendarToday(settings?.displayTimezone || "Europe/Kyiv", now);
+  const horizon = new Date(`${today}T00:00:00.000Z`);
+  horizon.setUTCDate(horizon.getUTCDate() + 7);
+  const [proxies, subscriptions] = await Promise.all([
+    prisma.proxy.count({
+      where: {
+        kind: "VM",
+        billingStatus: "ACTIVE",
+        availability: { in: ["AVAILABLE", "ASSIGNED"] },
+        renewalDate: { lte: horizon },
+      },
+    }),
+    prisma.subscription.count({
+      where: { status: "ACTIVE", expirationDate: { lte: horizon } },
+    }),
+  ]);
+  return proxies + subscriptions;
 }
 
 export function toHermesSubscription(row: Subscription) {

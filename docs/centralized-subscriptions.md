@@ -28,7 +28,9 @@ reports a conflict and leaves the stored row unchanged.
 
 Hermes uses the existing bearer token.
 
-- `GET /api/integrations/hermes/subscriptions` returns active and paused rows.
+- `GET /api/integrations/hermes/subscriptions` returns every subscription,
+  including archived and cancelled rows, with its status. Hermes archives a
+  linked row when that status says so. A failed list changes nothing.
 - `POST` creates a row with a caller-chosen UUID. The same body returns the
   existing row. A different body for the same UUID is rejected.
 - `PATCH /api/integrations/hermes/subscriptions/:id` updates the name, date,
@@ -49,6 +51,16 @@ VM Control reads `HERMES_SYNC_TOKEN`. Hermes reads `VM_CONTROL_URL` and
 ## Backup
 
 `scripts/backup-and-verify.sh` dumps a test or scratch database, writes a
-checksum, restores into a throwaway database, and compares `AppSettings`
-counts. It refuses any other database name. Production rollout steps are in
+checksum, restores into a throwaway database, and compares settings, server,
+machine, proxy, Dolphin, subscription, and server-to-machine counts. It
+refuses any other database name. For production, run `pg_dump` yourself
+against the production URL only after review; do not point this script at a
+database whose name lacks `test` or `scratch`. Production rollout steps are in
 `docs/production-rollout.md`.
+
+Hermes changes reach VM Control immediately. VM Control changes reach Hermes
+on the next successful subscription pull, which runs with the reminder
+schedule. A lost acknowledgement is reconciled: a repeated update that finds
+the remote row already changed re-reads it and keeps the saved value when it
+matches the request. A pending Telegram create reuses the same VM Control id
+for the same user, type, name, and date, including after a process restart.

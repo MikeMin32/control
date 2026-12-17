@@ -7,6 +7,30 @@ The development machine used for this change does not contain `/opt/control`
 or `/opt/hermes`. Apply the pull-request commits on the hosts that run the
 applications. Do not push to `main` as part of this change.
 
+## Read-only inventory
+
+On the Hermes host, after the SQLite backup:
+
+```bash
+python scripts/inventory-hermes.py /path/to/hermes.db
+```
+
+To compare names and expiration dates with VM Control, export the two
+variables below for that command only. The script then sends one GET. It
+still does not write to either database. Leave the variables unset to print
+`conflicts: not-compared`.
+
+```bash
+VM_CONTROL_URL=https://vm-control.example VM_CONTROL_TOKEN=... \
+  python scripts/inventory-hermes.py /path/to/hermes.db
+```
+
+The script opens SQLite in read-only mode. It reports totals, categories,
+linked subscriptions, synchronized proxies, rows to create, unknown dates,
+archived rows, duplicate name candidates, and rows that need manual review.
+It does not migrate or delete. The import itself is a separate authenticated
+`PUT /api/integrations/hermes/subscriptions` and is not run by this command.
+
 ## Before changing data
 
 1. Confirm both applications are healthy and note their Git commits and
