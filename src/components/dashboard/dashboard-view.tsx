@@ -14,7 +14,9 @@ import {
   Play,
 } from "lucide-react";
 import type { DashboardData, RenewalItem } from "@/lib/dashboard";
+import { calendarToday } from "@/lib/calendar";
 import { cn } from "@/lib/utils";
+import { ServerSection } from "./server-section";
 
 const TONE: Record<RenewalItem["tone"], string> = {
   expired: "bg-[#fde8e8] text-[#9b3b3b]",
@@ -106,11 +108,7 @@ export function DashboardView({ data }: { data: DashboardData }) {
           )}
         </section>
         <div className="grid gap-4">
-          <SideCard title="Servers" empty={data.servers.length === 0} emptyText="No servers yet.">
-            {data.servers.map((server) => (
-              <SideLink key={server.id} href={`/subscriptions?id=${server.subscriptionId}`} icon={<Server className="h-4 w-4 text-muted" />} title={server.name} meta="Server" date={server.dateLabel} />
-            ))}
-          </SideCard>
+          <ServerSection servers={data.servers} inventoryServers={data.inventoryServers} today={calendarToday(data.timezone)} />
           <SideCard title="Dolphin accounts" empty={data.dolphins.length === 0} emptyText="No Dolphin accounts yet.">
             {data.dolphins.map((account) => (
               <SideLink key={account.id} href={`/subscriptions?id=${account.subscriptionId}`} icon={<Globe className="h-4 w-4 text-[#6d3d91]" />} title={account.name} meta={`${account.plan} · ${account.cycle}`} date={account.dateLabel} />

@@ -50,3 +50,39 @@ export function remainingLabel(days: number | null): string {
 export function inDashboardWindow(days: number | null): boolean {
   return days !== null && days <= 7;
 }
+
+export type ServerUrgency = "calm" | "soon" | "urgent" | "expired" | "unknown";
+
+/** More than 7 days is calm, 3–7 is soon, under 3 is urgent. */
+export function serverUrgency(days: number | null): ServerUrgency {
+  if (days === null) return "unknown";
+  if (days < 0) return "expired";
+  if (days < 3) return "urgent";
+  if (days <= 7) return "soon";
+  return "calm";
+}
+
+export function serverDaysLabel(days: number | null): string {
+  if (days === null) return "No expiration date";
+  if (days < 0) return "Expired";
+  if (days === 0) return "Today";
+  if (days === 1) return "1 day left";
+  return `${days} days left`;
+}
+
+export function machineCountLabel(count: number): string {
+  return count === 1 ? "1 virtual machine" : `${count} virtual machines`;
+}
+
+/** Default renewal date from the approved dialog: the same calendar day, one month ahead, clamped. */
+export function suggestedRenewalDate(currentIso: string | null, todayIso: string): string {
+  const base = (currentIso ?? todayIso).slice(0, 10);
+  const [year, month, day] = base.split("-").map(Number);
+  const cursor = new Date(Date.UTC(year, month - 1, day));
+  cursor.setUTCMonth(cursor.getUTCMonth() + 2, 0);
+  cursor.setUTCDate(Math.min(day, cursor.getUTCDate()));
+  const y = cursor.getUTCFullYear();
+  const m = String(cursor.getUTCMonth() + 1).padStart(2, "0");
+  const d = String(cursor.getUTCDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}

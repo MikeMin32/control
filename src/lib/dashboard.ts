@@ -4,10 +4,15 @@ import {
   calendarToday,
   daysUntil,
   inDashboardWindow,
+  machineCountLabel,
   remainingLabel,
   renewalTone,
+  serverDaysLabel,
+  serverUrgency,
   type RenewalTone,
+  type ServerUrgency,
 } from "./calendar";
+import { privacyName } from "./privacy";
 import { formatCalendarDate, formatCalendarDateLong } from "./utils";
 
 export type RenewalItem = {
@@ -36,8 +41,18 @@ export type DashboardData = {
     id: string;
     name: string;
     dateLabel: string;
+    expirationDate: string | null;
+    days: number | null;
+    daysLabel: string;
+    urgency: ServerUrgency;
     subscriptionId: string;
+    updatedAt: string;
+    inventoryServerId: string | null;
+    vmCount: number | null;
+    vmLabel: string | null;
+    href: string | null;
   }[];
+  inventoryServers: { id: string; name: string }[];
   dolphins: {
     id: string;
     name: string;
@@ -95,6 +110,9 @@ export async function loadDashboard(now = new Date()): Promise<DashboardData> {
     subscriptions,
     sideSubscriptions,
     activity,
+    machineCounts,
+    inventoryServers,
+    linkedServers,
   ] = await Promise.all([
     prisma.machine.groupBy({
       by: ["lifecycleStatus"],
@@ -156,6 +174,8 @@ export async function loadDashboard(now = new Date()): Promise<DashboardData> {
         planName: true,
         billingCycle: true,
         expirationDate: true,
+        serverId: true,
+        updatedAt: true,
       },
     }),
     prisma.activityEvent.findMany({
@@ -163,7 +183,24 @@ export async function loadDashboard(now = new Date()): Promise<DashboardData> {
       take: 5,
       select: { id: true, type: true, message: true, createdAt: true, metadata: true },
     }),
+    prisma.machine.groupBy({
+      by: ["serverId"],
+      where: { archivedAt: null },
+      _count: { _all: true },
+    }),
+    prisma.server.findMany({
+      where: { retiredAt: null },
+      select: { id: true, name: true },
+      orderBy: { name: "asc" },
+    }),
+    prisma.subscription.findMany({
+      where: { serverId: { not: null } },
+      select: { serverId: true },
+    }),
   ]);
+
+  const vmCountByServer = new Map(machineCounts.map((row) => [row.serverId, row._count._all]));
+  const takenServerIds = new Set(linkedServers.map((row) => row.serverId).filter((id): id is string => Boolean(id)));
 
   const vmTotal = vmGroups.reduce((sum, row) => sum + row._count._all, 0);
   const vmActive = vmGroups.find((row) => row.lifecycleStatus === "ACTIVE")?._count._all ?? 0;
@@ -229,14 +266,30 @@ export async function loadDashboard(now = new Date()): Promise<DashboardData> {
     servers: sideSubscriptions
       .filter((row) => row.category === "SERVER")
       .sort(byExpiration)
-      .map((row) => ({
-        id: row.id,
-        name: row.displayName,
-        dateLabel: row.expirationDate
-          ? formatCalendarDateLong(row.expirationDate)
-          : "No expiration date",
-        subscriptionId: row.id,
-      })),
+      .map((row) => {
+        const iso = row.expirationDate ? formatCalendarDate(row.expirationDate) : null;
+        const days = daysUntil(today, iso);
+        const linked = row.serverId;
+        const vmCount = linked ? vmCountByServer.get(linked) ?? 0 : null;
+        return {
+          id: row.id,
+          name: row.displayName,
+          dateLabel: iso ? `Expires ${formatCalendarDateLong(row.expirationDate)}` : "No expiration date",
+          expirationDate: iso,
+          days,
+          daysLabel: serverDaysLabel(days),
+          urgency: serverUrgency(days),
+          subscriptionId: row.id,
+          updatedAt: row.updatedAt.toISOString(),
+          inventoryServerId: linked,
+          vmCount,
+          vmLabel: vmCount === null ? null : machineCountLabel(vmCount),
+          href: linked ? `/machines?serverId=${linked}` : null,
+        };
+      }),
+    inventoryServers: inventoryServers
+      .filter((server) => !takenServerIds.has(server.id))
+      .map((server) => ({ id: server.id, name: server.name })),
     dolphins: sideSubscriptions
       .filter((row) => row.category === "DOLPHIN")
       .sort(byExpiration)
@@ -326,6 +379,33 @@ export async function countUpcomingRenewals(now = new Date()): Promise<number> {
     }),
   ]);
   return proxies + subscriptions;
+}
+
+export function redactDashboard(data: DashboardData, privacy: boolean): DashboardData {
+  if (!privacy) return data;
+  return {
+    ...data,
+    renewals: {
+      ...data.renewals,
+      items: data.renewals.items.map((item) => ({
+        ...item,
+        title: privacyName(item.title),
+        subtitle: privacyName(item.subtitle),
+      })),
+    },
+    servers: data.servers.map((server) => ({ ...server, name: privacyName(server.name) })),
+    inventoryServers: data.inventoryServers.map((server) => ({
+      ...server,
+      name: privacyName(server.name),
+    })),
+    dolphins: data.dolphins.map((account) => ({
+      ...account,
+      name: privacyName(account.name),
+      plan: privacyName(account.plan),
+      cycle: privacyName(account.cycle),
+    })),
+    activity: data.activity.map((event) => ({ ...event, message: privacyName(event.message) })),
+  };
 }
 
 export function toHermesSubscription(row: Subscription) {

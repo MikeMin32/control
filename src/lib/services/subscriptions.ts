@@ -68,8 +68,19 @@ function dataFrom(input: SubscriptionWrite) {
   } satisfies Prisma.SubscriptionUncheckedCreateInput;
 }
 
+async function assertLinkableServer(category: SubscriptionCategory, serverId: string | null) {
+  if (!serverId) return;
+  if (category !== "SERVER") {
+    throw new AppError("Only a server subscription can be linked to an inventory server.");
+  }
+  const server = await prisma.server.findUnique({ where: { id: serverId } });
+  if (!server || server.retiredAt) throw new AppError("Choose an existing server.");
+}
+
 export async function createSubscription(input: SubscriptionWrite, actorId: string | null) {
-  const created = await prisma.subscription.create({ data: dataFrom(input) });
+  const data = dataFrom(input);
+  await assertLinkableServer(data.category, data.serverId);
+  const created = await prisma.subscription.create({ data });
   await logActivity(prisma, {
     actorId,
     type: "subscription.created",
@@ -77,6 +88,100 @@ export async function createSubscription(input: SubscriptionWrite, actorId: stri
     metadata: { subscriptionId: created.id, source: "vm-control", category: created.category },
   });
   return created;
+}
+
+function writeFrom(current: {
+  displayName: string;
+  category: SubscriptionCategory;
+  provider: string | null;
+  planName: string | null;
+  status: SubscriptionStatus;
+  expirationDate: Date | null;
+  billingCycle: string | null;
+  price: Prisma.Decimal | null;
+  currency: string | null;
+  notes: string | null;
+  startsOn: Date | null;
+  autoRenew: boolean | null;
+  reminderMode: string;
+  hermesItemId: number | null;
+  externalSource: string | null;
+  serverId: string | null;
+  dolphinAccountId: string | null;
+}, patch: Partial<SubscriptionWrite> = {}): SubscriptionWrite {
+  return {
+    displayName: current.displayName,
+    category: current.category,
+    provider: current.provider,
+    planName: current.planName,
+    status: current.status,
+    expirationDate: current.expirationDate ? formatCalendarDate(current.expirationDate) : null,
+    billingCycle: current.billingCycle,
+    price: current.price === null ? null : Number(current.price),
+    currency: current.currency,
+    notes: current.notes,
+    startsOn: current.startsOn ? formatCalendarDate(current.startsOn) : null,
+    autoRenew: current.autoRenew,
+    reminderMode: current.reminderMode,
+    hermesItemId: current.hermesItemId,
+    externalSource: current.externalSource,
+    serverId: current.serverId,
+    dolphinAccountId: current.dolphinAccountId,
+    ...patch,
+  };
+}
+
+export async function renewSubscription(
+  id: string,
+  expirationDate: string,
+  actorId: string | null,
+  expectedUpdatedAt: string,
+) {
+  const current = await prisma.subscription.findUnique({ where: { id } });
+  if (!current) throw new AppError("Subscription not found", "NOT_FOUND", 404);
+  const next = expirationDate.trim();
+  if (!next) throw new AppError("Choose a new expiration date.");
+  return updateSubscription(
+    id,
+    writeFrom(current, { expirationDate: next }),
+    actorId,
+    expectedUpdatedAt,
+  );
+}
+
+export async function linkSubscriptionServer(
+  id: string,
+  serverId: string | null,
+  actorId: string | null,
+  expectedUpdatedAt: string,
+) {
+  const current = await prisma.subscription.findUnique({ where: { id } });
+  if (!current) throw new AppError("Subscription not found", "NOT_FOUND", 404);
+  if (current.category !== "SERVER") {
+    throw new AppError("Only a server subscription can be linked to an inventory server.");
+  }
+  const nextServer = serverId?.trim() || null;
+  if (nextServer) {
+    await assertLinkableServer(current.category, nextServer);
+    const taken = await prisma.subscription.findFirst({
+      where: { serverId: nextServer, NOT: { id } },
+      select: { id: true },
+    });
+    if (taken) throw new AppError("That server is already linked to another subscription.");
+  }
+  try {
+    return await updateSubscription(
+      id,
+      writeFrom(current, { serverId: nextServer }),
+      actorId,
+      expectedUpdatedAt,
+    );
+  } catch (err) {
+    if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002") {
+      throw new AppError("That server is already linked to another subscription.");
+    }
+    throw err;
+  }
 }
 
 export async function updateSubscription(
@@ -93,17 +198,28 @@ export async function updateSubscription(
   ) {
     throw new AppError("Subscription changed. Refresh and try again.", "CONFLICT", 409);
   }
-  const next = dataFrom(input);
-  const updated = await prisma.subscription.update({
-    where: { id },
-    data: {
-      ...next,
-      archivedAt:
-        next.status === "ARCHIVED"
-          ? current.archivedAt ?? new Date()
-          : null,
-    },
-  });
+  const next = dataFrom(writeFrom(current, input));
+  if (next.serverId && (next.serverId !== current.serverId || next.category !== "SERVER")) {
+    await assertLinkableServer(next.category, next.serverId);
+  }
+  let updated;
+  try {
+    updated = await prisma.subscription.update({
+      where: { id },
+      data: {
+        ...next,
+        archivedAt:
+          next.status === "ARCHIVED"
+            ? current.archivedAt ?? new Date()
+            : null,
+      },
+    });
+  } catch (err) {
+    if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002") {
+      throw new AppError("That server is already linked to another subscription.");
+    }
+    throw err;
+  }
   await logActivity(prisma, {
     actorId,
     type: "subscription.updated",
