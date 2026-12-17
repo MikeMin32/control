@@ -12,7 +12,7 @@ const config: Config = {
         canvas: "#f6f7f6",
         surface: "#ffffff",
         sidebar: "#f0f1f0",
-        "sidebar-active": "#e4e6e4",
+        "sidebar-active": "#d8f2e7",
         ink: "#151715",
         muted: "#6a706b",
         line: "#e6e8e6",

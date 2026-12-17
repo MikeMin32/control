@@ -8,7 +8,7 @@ import { serializeProxy } from "@/lib/utils";
 export default async function DolphinPage({
   searchParams,
 }: {
-  searchParams: Promise<{ q?: string }>;
+  searchParams: Promise<{ q?: string; new?: string }>;
 }) {
   const sp = await searchParams;
   const [accounts, machines] = await Promise.all([
@@ -29,6 +29,7 @@ export default async function DolphinPage({
       accounts={serialized}
       machines={machines}
       initialQ={sp.q || ""}
+      startAdd={sp.new === "1"}
     />
   );
 }

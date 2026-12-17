@@ -74,6 +74,7 @@ export default async function MachinesPage({
         serverCounts={serverCounts}
         allCount={allCount}
         proxmox={getProxmoxStatusSync()}
+        startAdd={sp.new === "1"}
       />
     </Suspense>
   );

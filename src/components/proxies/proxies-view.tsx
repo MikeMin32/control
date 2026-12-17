@@ -80,6 +80,7 @@ export function ProxiesView({
   dolphins,
   machines,
   drafts,
+  startAdd = false,
 }: {
   tab: ProxyTab;
   proxies: Row[];
@@ -87,10 +88,11 @@ export function ProxiesView({
   dolphins: DolphinAccount[];
   machines: AssignableMachine[];
   drafts: HermesDraftRow[];
+  startAdd?: boolean;
 }) {
   const router = useRouter();
   const [draft, setDraft] = useState<HermesDraftRow | null>(null);
-  const [addOpen, setAddOpen] = useState(false);
+  const [addOpen, setAddOpen] = useState(startAdd);
   const [assignRow, setAssignRow] = useState<Row | null>(null);
   const [editRow, setEditRow] = useState<Row | null>(null);
   const [error, setError] = useState<string | null>(null);

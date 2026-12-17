@@ -35,6 +35,7 @@ services:
       HERMES_SYNC_TOKEN: ${HERMES_SYNC_TOKEN:-}
       NODE_ENV: production
       NEXT_DIST_DIR: .next
+      CHECKPOINT_DISABLE: "1"
       PORT: "3000"
       HOST: 0.0.0.0
       PROXMOX_ENABLED: ${PROXMOX_ENABLED:-false}

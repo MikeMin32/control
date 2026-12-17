@@ -17,6 +17,7 @@ import {
   retireServerAction,
   updateTemplateAction,
   updateTimezoneAction,
+  setPrivacyModeAction,
 } from "@/lib/actions";
 import { SETUP_SECTIONS } from "@/lib/checklist-defaults";
 import type { ProxmoxStatus } from "@/lib/proxmox";
@@ -36,6 +37,7 @@ export function SettingsView({
   setupTemplate,
   timezone,
   proxmox,
+  privacyMode,
 }: {
   servers: Server[];
   companies: Company[];
@@ -43,6 +45,7 @@ export function SettingsView({
   setupTemplate: ChecklistTemplate & { items: ChecklistTemplateItem[] };
   timezone: string;
   proxmox: ProxmoxStatus;
+  privacyMode: boolean;
 }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
@@ -82,6 +85,28 @@ export function SettingsView({
           Proxmox.
         </p>
       </div>
+
+      <Section title="Privacy mode">
+        <p className="text-sm text-muted">
+          Hide names on the dashboard, subscriptions, and activity log. This is
+          for screenshots and screen sharing. It does not change who can open
+          the application.
+        </p>
+        <Button
+          className="mt-3"
+          variant={privacyMode ? "primary" : "secondary"}
+          disabled={pending}
+          onClick={() => {
+            startTransition(async () => {
+              const res = await setPrivacyModeAction(!privacyMode);
+              if (!res.ok) setError(res.error);
+              else router.refresh();
+            });
+          }}
+        >
+          {privacyMode ? "Privacy mode on" : "Turn on privacy mode"}
+        </Button>
+      </Section>
 
       <Section title="Proxmox (read-only)">
         <p className="text-sm">

@@ -11,6 +11,9 @@ COPY . .
 ENV NEXT_TELEMETRY_DISABLED=1
 # Docker image builds use the default `.next` distDir (no concurrent next-dev).
 ENV NEXT_DIST_DIR=.next
+# Image builds use Docker's default AppArmor profile. This stops Prisma from
+# opening the checkpoint socket that profile rejects.
+ENV CHECKPOINT_DISABLE=1
 RUN npx prisma generate
 RUN npm run build
 
@@ -19,6 +22,7 @@ WORKDIR /app
 ENV NODE_ENV=production
 ENV NEXT_TELEMETRY_DISABLED=1
 ENV NEXT_DIST_DIR=.next
+ENV CHECKPOINT_DISABLE=1
 ENV PORT=3000
 ENV HOST=0.0.0.0
 RUN apk add --no-cache wget

@@ -11,7 +11,7 @@ import { formatCalendarDate, serializeProxy } from "@/lib/utils";
 export default async function ProxiesPage({
   searchParams,
 }: {
-  searchParams: Promise<{ tab?: string }>;
+  searchParams: Promise<{ tab?: string; new?: string }>;
 }) {
   const sp = await searchParams;
   const tab = sp.tab === "dolphin" ? "dolphin" : "vm";
@@ -42,6 +42,7 @@ export default async function ProxiesPage({
         renewalDate: row.renewalDate ? formatCalendarDate(row.renewalDate) : null,
         updatedAt: row.updatedAt.toISOString(),
       }))}
+      startAdd={sp.new === "1"}
     />
   );
 }
