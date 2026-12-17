@@ -108,6 +108,7 @@ export function MachinesView({
   serverCounts,
   allCount,
   proxmox,
+  startAdd = false,
 }: {
   machines: MachineRow[];
   total: number;
@@ -124,11 +125,12 @@ export function MachinesView({
   serverCounts: Record<string, number>;
   allCount: number;
   proxmox: ProxmoxStatus;
+  startAdd?: boolean;
 }) {
   const router = useRouter();
   const searchParams = useSearchParams();
   const [pending, startTransition] = useTransition();
-  const [addOpen, setAddOpen] = useState(false);
+  const [addOpen, setAddOpen] = useState(startAdd);
   const [addFormKey, setAddFormKey] = useState(0);
   const [addVmid, setAddVmid] = useState("");
   const [error, setError] = useState<string | null>(null);

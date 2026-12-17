@@ -46,6 +46,23 @@ enum ChecklistItemStatus {
   NOT_APPLICABLE
 }
 
+enum SubscriptionCategory {
+  SERVER
+  DOLPHIN
+  DEVICE
+  DOMAIN
+  GENERIC
+  OTHER
+  PROXY_RECORD
+}
+
+enum SubscriptionStatus {
+  ACTIVE
+  PAUSED
+  ARCHIVED
+  CANCELLED
+}
+
 enum ChecklistTemplateKind {
   WIPEOUT
   SETUP
@@ -56,6 +73,7 @@ model User {
   email        String    @unique
   passwordHash String
   displayName  String?
+  privacyMode  Boolean   @default(false)
   createdAt    DateTime  @default(now())
   updatedAt    DateTime  @updatedAt
   sessions     Session[]
@@ -105,6 +123,7 @@ model Server {
   machines   Machine[]
   migrationsFrom MachineMigration[] @relation("FromServer")
   migrationsTo   MachineMigration[] @relation("ToServer")
+  subscription   Subscription?
 }
 
 model Company {
@@ -163,6 +182,7 @@ model DolphinAccount {
   purchaseSourceProxies Proxy[]                  @relation("VmProxyPurchaseSource")
   /// Connection-proxy assignment history (current = endedAt null).
   proxyAssignments      DolphinProxyAssignment[]
+  subscription          Subscription?
 
   @@index([accountName])
   @@index([machineId])
@@ -371,6 +391,39 @@ model ClosureChecklistItem {
   completedBy User?            @relation("CompletedBy", fields: [completedById], references: [id])
 
   @@index([checklistId])
+}
+
+/// Central subscription record. Inventory proxies keep their own renewal date
+/// and are not copied here. One optional link to a server or Dolphin account.
+model Subscription {
+  id               String               @id @default(uuid()) @db.Uuid
+  displayName      String
+  category         SubscriptionCategory
+  provider         String?
+  planName         String?
+  status           SubscriptionStatus   @default(ACTIVE)
+  expirationDate   DateTime?            @db.Date
+  billingCycle     String?
+  price            Decimal?             @db.Decimal(10, 2)
+  currency         String?
+  notes            String?
+  startsOn         DateTime?            @db.Date
+  autoRenew        Boolean?
+  reminderMode     String               @default("global")
+  archivedAt       DateTime?
+  externalSource   String?
+  hermesItemId     Int?
+  serverId         String?              @unique @db.Uuid
+  dolphinAccountId String?              @unique @db.Uuid
+  createdAt        DateTime             @default(now())
+  updatedAt        DateTime             @updatedAt
+
+  server         Server?         @relation(fields: [serverId], references: [id], onDelete: SetNull)
+  dolphinAccount DolphinAccount? @relation(fields: [dolphinAccountId], references: [id], onDelete: SetNull)
+
+  @@unique([externalSource, hermesItemId])
+  @@index([status, expirationDate])
+  @@index([category])
 }
 
 model ActivityEvent {

@@ -26,7 +26,7 @@ export function middleware(req: NextRequest) {
 
   if (token && pathname === "/login") {
     const url = req.nextUrl.clone();
-    url.pathname = "/machines";
+    url.pathname = "/dashboard";
     return NextResponse.redirect(url);
   }
 

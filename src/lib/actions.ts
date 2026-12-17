@@ -30,6 +30,8 @@ import * as wipeout from "./services/wipeout";
 import * as setup from "./services/setup";
 import * as settings from "./services/settings";
 import * as dolphin from "./services/dolphin";
+import * as subscriptions from "./services/subscriptions";
+import type { SubscriptionStatus } from "@prisma/client";
 import type { CompleteOverrideInput } from "./checklist-override";
 import { probeProxmox } from "./proxmox";
 
@@ -71,7 +73,7 @@ export async function loginAction(formData: FormData) {
   const token = await createSession(user.id);
   const jar = await cookies();
   jar.set(cookieOptions(token));
-  redirect("/machines");
+  redirect("/dashboard");
 }
 
 export async function logoutAction() {
@@ -614,3 +616,66 @@ export async function getProxmoxStatusAction() {
   const status = await probeProxmox();
   return { ok: true as const, status };
 }
+
+function revalidateSubscriptionViews() {
+  revalidatePath("/dashboard");
+  revalidatePath("/subscriptions");
+  revalidatePath("/activity");
+}
+
+export async function setPrivacyModeAction(enabled: boolean) {
+  try {
+    await assertSameOrigin();
+    const user = await requireUser();
+    await prisma.user.update({ where: { id: user.id }, data: { privacyMode: enabled } });
+    revalidatePath("/", "layout");
+    return { ok: true as const };
+  } catch (err) {
+    return toActionResult(err);
+  }
+}
+
+export async function createSubscriptionAction(input: subscriptions.SubscriptionWrite) {
+  try {
+    await assertSameOrigin();
+    const user = await requireUser();
+    await subscriptions.createSubscription(input, user.id);
+    revalidateSubscriptionViews();
+    return { ok: true as const };
+  } catch (err) {
+    return toActionResult(err);
+  }
+}
+
+export async function updateSubscriptionAction(
+  id: string,
+  input: subscriptions.SubscriptionWrite,
+  expectedUpdatedAt: string,
+) {
+  try {
+    await assertSameOrigin();
+    const user = await requireUser();
+    await subscriptions.updateSubscription(id, input, user.id, expectedUpdatedAt);
+    revalidateSubscriptionViews();
+    return { ok: true as const };
+  } catch (err) {
+    return toActionResult(err);
+  }
+}
+
+export async function setSubscriptionStatusAction(
+  id: string,
+  status: SubscriptionStatus,
+  expectedUpdatedAt: string,
+) {
+  try {
+    await assertSameOrigin();
+    const user = await requireUser();
+    await subscriptions.setSubscriptionStatus(id, status, user.id, expectedUpdatedAt);
+    revalidateSubscriptionViews();
+    return { ok: true as const };
+  } catch (err) {
+    return toActionResult(err);
+  }
+}
+

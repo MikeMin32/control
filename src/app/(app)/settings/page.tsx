@@ -9,10 +9,11 @@ import {
 import { probeProxmox } from "@/lib/proxmox";
 import { ensureDefaultTemplate } from "@/lib/services/wipeout";
 import { ensureDefaultSetupTemplate } from "@/lib/services/setup";
+import { getSessionUser } from "@/lib/auth";
 
 export default async function SettingsPage() {
   await Promise.all([ensureDefaultTemplate(), ensureDefaultSetupTemplate()]);
-  const [servers, companies, template, setupTemplate, settings, proxmox] =
+  const [servers, companies, template, setupTemplate, settings, proxmox, user] =
     await Promise.all([
       listServers(),
       listCompanies(),
@@ -20,6 +21,7 @@ export default async function SettingsPage() {
       getSetupTemplateEditor(),
       getOrCreateSettings(),
       probeProxmox(),
+      getSessionUser(),
     ]);
 
   return (
@@ -30,6 +32,7 @@ export default async function SettingsPage() {
       setupTemplate={setupTemplate!}
       timezone={settings.displayTimezone}
       proxmox={proxmox}
+      privacyMode={Boolean(user?.privacyMode)}
     />
   );
 }

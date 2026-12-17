@@ -20,6 +20,7 @@ const TOKEN = "hermes-sync-test-token";
 async function reset() {
   await prisma.$executeRawUnsafe(`
     TRUNCATE TABLE
+      "Subscription",
       "HermesProxyDraft",
       "ActivityEvent",
       "ClosureChecklistItem",
