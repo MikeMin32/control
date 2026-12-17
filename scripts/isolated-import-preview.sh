@@ -4,6 +4,13 @@
 # Nothing here contacts Telegram or the live application directories.
 set -eu
 cd "$(dirname "$0")/.."
+. scripts/docker-runtime.sh
+apparmor_opt=$(docker_runtime_args)
+if [ -n "${DOCKER_APPARMOR_PROFILE:-}" ]; then
+  echo "apparmor_profile=${DOCKER_APPARMOR_PROFILE}"
+else
+  echo "apparmor_profile=unset"
+fi
 
 if [ "$#" -ne 1 ]; then
   echo "Usage: sh scripts/isolated-import-preview.sh /absolute/backup-directory" >&2
@@ -64,15 +71,17 @@ redact() { sed -E 's#postgres(ql)?://[^[:space:]]+#postgresql://redacted#g'; }
 
 echo "source_commit=$source_commit"
 echo "== install"
-docker run --rm --user 1000:1000 \
-  -e HOME=/tmp -e DATABASE_URL=postgresql://unused@127.0.0.1:1/unused \
+# shellcheck disable=SC2086
+docker run $apparmor_opt --rm --user 1000:1000 \
+  -e HOME=/tmp -e CHECKPOINT_DISABLE=1 -e DATABASE_URL=postgresql://unused@127.0.0.1:1/unused \
   -v "$stage":/src -v "$modules":/src/node_modules -v "$cache":/npm \
   -w /src node:22-bookworm \
   sh -ec 'npm ci --ignore-scripts --no-audit --no-fund --cache /npm && ./node_modules/.bin/prisma generate' \
   >/dev/null
 
 echo "== database"
-docker run -d --name "$pg" --network none --user postgres \
+# shellcheck disable=SC2086
+docker run $apparmor_opt -d --name "$pg" --network none --user postgres \
   --entrypoint /bin/sh --tmpfs /tmp:rw,nosuid,nodev,size=256m,mode=1777 \
   -v "$input":/backup:ro \
   -e POSTGRES_PASSWORD="$admin" postgres:16-alpine -c '
@@ -103,9 +112,9 @@ docker exec -e PGPASSWORD="$admin" "$pg" \
   --no-owner --no-privileges --exit-on-error /backup/postgres.dump
 
 echo "== migrate"
-if ! docker run --rm --network "container:$pg" --user 1000:1000 \
+if ! docker run $apparmor_opt --rm --network "container:$pg" --user 1000:1000 \
   --cap-drop=ALL --security-opt=no-new-privileges --read-only \
-  --tmpfs /tmp:rw,nosuid,nodev,size=384m,mode=1777 -e HOME=/tmp \
+  --tmpfs /tmp:rw,nosuid,nodev,size=384m,mode=1777 -e HOME=/tmp -e CHECKPOINT_DISABLE=1 \
   -e DATABASE_URL="postgresql://bootstrap:${admin}@127.0.0.1:54329/vmcontrol_rehearsal?connect_timeout=5" \
   -v "$stage":/src:ro -v "$modules":/src/node_modules:ro -w /src node:22-bookworm \
   ./node_modules/.bin/prisma migrate deploy >"$work/migrate.out" 2>&1; then
@@ -131,9 +140,9 @@ before=$(counts)
 echo "== dry_run"
 start=$(date +%s)
 set +e
-dry=$(docker run --rm --init --network "container:$pg" --user 1000:1000 \
+dry=$(docker run $apparmor_opt --rm --init --network "container:$pg" --user 1000:1000 \
   --cap-drop=ALL --security-opt=no-new-privileges --cpus 1 --memory 1536m --pids-limit 256 \
-  --read-only --tmpfs /tmp:rw,nosuid,nodev,size=384m,mode=1777 -e HOME=/tmp \
+  --read-only --tmpfs /tmp:rw,nosuid,nodev,size=384m,mode=1777 -e HOME=/tmp -e CHECKPOINT_DISABLE=1 \
   -e NODE_OPTIONS=--experimental-sqlite \
   -e DATABASE_URL="postgresql://rehearsal_ro:${reader}@127.0.0.1:54329/vmcontrol_rehearsal?connect_timeout=5" \
   -v "$stage":/src:ro -v "$modules":/src/node_modules:ro -v "$input":/rehearsal:ro \

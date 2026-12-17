@@ -3,6 +3,8 @@
 # preview command, then apply the import twice inside the same Docker limits.
 set -eu
 cd "$(dirname "$0")/.."
+. scripts/docker-runtime.sh
+apparmor_opt=$(docker_runtime_args)
 root=$(pwd)
 work=$(mktemp -d "${TMPDIR:-/tmp}/vmc-import-test.XXXXXX")
 pg="vmc-synth-$$"
@@ -60,7 +62,7 @@ PY
 cp -a prisma/. "$work/schema/prisma/"
 rm -rf "$work/schema/prisma/migrations/20261217120000_subscriptions"
 
-docker run -d --name "$pg" --network none --user postgres \
+docker run $apparmor_opt -d --name "$pg" --network none --user postgres \
   --entrypoint /bin/sh --tmpfs /tmp:rw,nosuid,nodev,size=256m,mode=1777 \
   -e POSTGRES_PASSWORD=synth postgres:16-alpine -c '
 set -eu
@@ -78,8 +80,8 @@ do
   sleep 1
 done
 docker exec -e PGPASSWORD=synth "$pg" psql -h 127.0.0.1 -p 54329 -U bootstrap -d postgres -q -c "CREATE DATABASE vmcontrol_rehearsal;"
-docker run --rm --network "container:$pg" --user 1000:1000 \
-  -e HOME=/tmp -e DATABASE_URL='postgresql://bootstrap:synth@127.0.0.1:54329/vmcontrol_rehearsal?connect_timeout=5' \
+docker run $apparmor_opt --rm --network "container:$pg" --user 1000:1000 \
+  -e HOME=/tmp -e CHECKPOINT_DISABLE=1 -e DATABASE_URL='postgresql://bootstrap:synth@127.0.0.1:54329/vmcontrol_rehearsal?connect_timeout=5' \
   -v "$work/schema":/src -v "$root/node_modules":/src/node_modules:ro -w /src node:22-bookworm \
   ./node_modules/.bin/prisma migrate deploy
 docker exec -i -e PGPASSWORD=synth "$pg" psql -h 127.0.0.1 -p 54329 -U bootstrap -d vmcontrol_rehearsal -v ON_ERROR_STOP=1 < "$work/seed.sql" >/dev/null
@@ -120,9 +122,9 @@ run_apply() {
   label=$1
   start=$(date +%s)
   set +e
-  out=$(docker run --rm --init --network "container:$apply_pg" --user 1000:1000 \
+  out=$(docker run $apparmor_opt --rm --init --network "container:$apply_pg" --user 1000:1000 \
     --cap-drop=ALL --security-opt=no-new-privileges --cpus 1 --memory 1536m --pids-limit 256 \
-    --read-only --tmpfs /tmp:rw,nosuid,nodev,size=384m,mode=1777 -e HOME=/tmp \
+    --read-only --tmpfs /tmp:rw,nosuid,nodev,size=384m,mode=1777 -e HOME=/tmp -e CHECKPOINT_DISABLE=1 \
     -e NODE_OPTIONS=--experimental-sqlite \
     -e DATABASE_URL='postgresql://bootstrap:synth@127.0.0.1:54329/vmcontrol_rehearsal?connect_timeout=5' \
     -v "$root":/src:ro -v "$root/node_modules":/src/node_modules:ro -v "$work/rehearsal":/rehearsal:ro \
@@ -142,7 +144,7 @@ run_apply() {
 }
 
 echo "== apply database"
-docker run -d --name "$apply_pg" --network none --user postgres \
+docker run $apparmor_opt -d --name "$apply_pg" --network none --user postgres \
   --entrypoint /bin/sh --tmpfs /tmp:rw,nosuid,nodev,size=256m,mode=1777 \
   -v "$backup":/backup:ro -e POSTGRES_PASSWORD=synth postgres:16-alpine -c '
 set -eu
@@ -161,8 +163,8 @@ do
 done
 docker exec -e PGPASSWORD=synth "$apply_pg" psql -h 127.0.0.1 -p 54329 -U bootstrap -d postgres -q -c "CREATE DATABASE vmcontrol_rehearsal;"
 docker exec -e PGPASSWORD=synth "$apply_pg" pg_restore -h 127.0.0.1 -p 54329 -U bootstrap -d vmcontrol_rehearsal --no-owner --no-privileges --exit-on-error /backup/postgres.dump
-docker run --rm --network "container:$apply_pg" --user 1000:1000 \
-  -e HOME=/tmp -e DATABASE_URL='postgresql://bootstrap:synth@127.0.0.1:54329/vmcontrol_rehearsal?connect_timeout=5' \
+docker run $apparmor_opt --rm --network "container:$apply_pg" --user 1000:1000 \
+  -e HOME=/tmp -e CHECKPOINT_DISABLE=1 -e DATABASE_URL='postgresql://bootstrap:synth@127.0.0.1:54329/vmcontrol_rehearsal?connect_timeout=5' \
   -v "$root":/src:ro -v "$root/node_modules":/src/node_modules:ro -w /src node:22-bookworm \
   ./node_modules/.bin/prisma migrate deploy
 run_apply first

@@ -21,7 +21,10 @@ and `hermes.db`, copies them, restores the copy into a throwaway PostgreSQL
 16 container, applies only the pending subscription migration as the database
 owner, then runs the import as a role that can only read. The backup directory
 and the live application directories are not modified. The container has no
-external network. The command does not use `--production`.
+external network. The command does not use `--production`. On the production host, export
+`DOCKER_APPARMOR_PROFILE=control-docker` before running it. Leave that
+variable unset on a machine that does not load the profile. The script
+refuses `unconfined` and refuses a profile that is not loaded.
 
 The importer is `scripts/importer/rehearse-subscription-import.mjs`. Docker
 runs it with plain `node`. It does not run `tsx` or `npx`. A dry run does not
@@ -58,33 +61,8 @@ observations about that backup, not rules in the importer.
 
 ## Deployment
 
-1. Keep the verified PostgreSQL, SQLite, and configuration backups.
-2. Deploy VM Control and run `prisma migrate deploy`. The migration only adds
-   `User.privacyMode` and the empty `Subscription` table.
-3. Import only after that dry run has been accepted. The command above refuses
-   the production database. The production command is explicit:
-
-   ```bash
-   # DATABASE_URL is the application's existing database URL. Do not print it.
-   sh scripts/stage3-rehearsal.sh \
-     --sqlite /var/lib/hermes-relay/hermes.db --dry-run --production
-   sh scripts/stage3-rehearsal.sh \
-     --sqlite /var/lib/hermes-relay/hermes.db --apply --production
-   ```
-
-   Run the apply command again and confirm it creates nothing. SQLite is opened
-   read-only. Do not add `--production` while testing an isolated copy.
-4. Deploy Hermes. On startup it pulls subscriptions and attaches each imported
-   row to the existing local id. Previously sent reminders stay on that id.
-5. Confirm one date change from Telegram, one from VM Control, an archive, and
-   a restore. Confirm a failed VM Control call does not show a successful
-   Telegram confirmation.
-
-## Rollback
-
-1. Start the previous Hermes release. Its SQLite file still has the original
-   rows. The new release only adds two link tables.
-2. Keep the `Subscription` table. The previous VM Control release ignores it.
-   To remove the release completely, restore the PostgreSQL backup taken
-   before the migration and point the application at that database.
-3. Do not delete the Hermes SQLite file and do not run `prisma migrate reset`.
+The production deployment, import, and rollback commands are only in
+`docs/production-rollout.md`. Do not run `stage3-rehearsal.sh` on the host
+against the live database. The live database is reachable on the Docker
+Compose network, and the one-off import container has to use the same
+AppArmor profile as `control-app-1`.

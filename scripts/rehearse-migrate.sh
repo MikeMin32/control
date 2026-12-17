@@ -7,4 +7,5 @@ if [ -z "${DATABASE_URL:-}" ]; then
   exit 2
 fi
 node scripts/importer/assert-rehearsal-database.mjs
+export CHECKPOINT_DISABLE=1
 ./node_modules/.bin/prisma migrate deploy

@@ -1,0 +1,16 @@
+# Optional overlay for a host that already loads a dedicated AppArmor profile.
+# Include it only with the tracked compose file, and only when the profile is loaded:
+#
+#   DOCKER_APPARMOR_PROFILE=control-docker \
+#     docker compose -f docker-compose.yml -f compose.apparmor.yml up --build -d
+#
+# Do not use this file to replace /opt/control/deploy or an existing Caddy service.
+# Docker build does not receive this runtime setting. Prisma generation uses
+# CHECKPOINT_DISABLE=1 in the Dockerfile instead.
+services:
+  db:
+    security_opt:
+      - apparmor=${DOCKER_APPARMOR_PROFILE:?Set DOCKER_APPARMOR_PROFILE to a loaded profile}
+  app:
+    security_opt:
+      - apparmor=${DOCKER_APPARMOR_PROFILE:?Set DOCKER_APPARMOR_PROFILE to a loaded profile}
