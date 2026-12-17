@@ -35,9 +35,8 @@ export type DashboardData = {
   servers: {
     id: string;
     name: string;
-    vmCount: number;
     dateLabel: string;
-    subscriptionId: string | null;
+    subscriptionId: string;
   }[];
   dolphins: {
     id: string;
@@ -45,7 +44,7 @@ export type DashboardData = {
     plan: string;
     cycle: string;
     dateLabel: string;
-    subscriptionId: string | null;
+    subscriptionId: string;
   }[];
   activity: {
     id: string;
@@ -92,10 +91,9 @@ export async function loadDashboard(now = new Date()): Promise<DashboardData> {
     proxyGroups,
     dolphinGroups,
     subscriptionGroups,
-    servers,
-    dolphins,
     proxies,
     subscriptions,
+    sideSubscriptions,
     activity,
   ] = await Promise.all([
     prisma.machine.groupBy({
@@ -116,19 +114,6 @@ export async function loadDashboard(now = new Date()): Promise<DashboardData> {
     prisma.subscription.groupBy({
       by: ["status"],
       _count: { _all: true },
-    }),
-    prisma.server.findMany({
-      where: { retiredAt: null },
-      orderBy: { name: "asc" },
-      include: {
-        subscription: true,
-        _count: { select: { machines: { where: { archivedAt: null } } } },
-      },
-    }),
-    prisma.dolphinAccount.findMany({
-      where: { retiredAt: null },
-      orderBy: { accountName: "asc" },
-      include: { subscription: true },
     }),
     prisma.proxy.findMany({
       where: {
@@ -157,8 +142,20 @@ export async function loadDashboard(now = new Date()): Promise<DashboardData> {
         category: true,
         planName: true,
         expirationDate: true,
-        serverId: true,
-        dolphinAccountId: true,
+      },
+    }),
+    prisma.subscription.findMany({
+      where: {
+        category: { in: ["SERVER", "DOLPHIN"] },
+        status: { in: ["ACTIVE", "PAUSED"] },
+      },
+      select: {
+        id: true,
+        displayName: true,
+        category: true,
+        planName: true,
+        billingCycle: true,
+        expirationDate: true,
       },
     }),
     prisma.activityEvent.findMany({
@@ -198,7 +195,7 @@ export async function loadDashboard(now = new Date()): Promise<DashboardData> {
       const row = renewalFrom(
         subscription.id,
         `/subscriptions?id=${subscription.id}`,
-        subscription.serverId ? "server" : subscription.dolphinAccountId ? "dolphin" : "subscription",
+        renewalKind(subscription.category),
         subscription.displayName,
         categoryLabel(subscription.category, subscription.planName),
         subscription.expirationDate,
@@ -229,25 +226,30 @@ export async function loadDashboard(now = new Date()): Promise<DashboardData> {
       paused: subCount("PAUSED"),
     },
     renewals: { total: renewals.length, items: renewals.slice(0, 7) },
-    servers: servers.map((server) => ({
-      id: server.id,
-      name: server.name,
-      vmCount: server._count.machines,
-      dateLabel: server.subscription?.expirationDate
-        ? formatCalendarDateLong(server.subscription.expirationDate)
-        : "No expiration date",
-      subscriptionId: server.subscription?.id ?? null,
-    })),
-    dolphins: dolphins.map((account) => ({
-      id: account.id,
-      name: account.accountName,
-      plan: account.subscription?.planName || "No plan",
-      cycle: account.subscription?.billingCycle || "No cycle",
-      dateLabel: account.subscription?.expirationDate
-        ? formatCalendarDateLong(account.subscription.expirationDate)
-        : "No expiration date",
-      subscriptionId: account.subscription?.id ?? null,
-    })),
+    servers: sideSubscriptions
+      .filter((row) => row.category === "SERVER")
+      .sort(byExpiration)
+      .map((row) => ({
+        id: row.id,
+        name: row.displayName,
+        dateLabel: row.expirationDate
+          ? formatCalendarDateLong(row.expirationDate)
+          : "No expiration date",
+        subscriptionId: row.id,
+      })),
+    dolphins: sideSubscriptions
+      .filter((row) => row.category === "DOLPHIN")
+      .sort(byExpiration)
+      .map((row) => ({
+        id: row.id,
+        name: row.displayName,
+        plan: row.planName || "No plan",
+        cycle: row.billingCycle || "No cycle",
+        dateLabel: row.expirationDate
+          ? formatCalendarDateLong(row.expirationDate)
+          : "No expiration date",
+        subscriptionId: row.id,
+      })),
     activity: activity.map((event) => ({
       id: event.id,
       type: event.type,
@@ -256,6 +258,22 @@ export async function loadDashboard(now = new Date()): Promise<DashboardData> {
       source: activitySource(event.metadata),
     })),
   };
+}
+
+function renewalKind(category: SubscriptionCategory): RenewalItem["kind"] {
+  if (category === "SERVER") return "server";
+  if (category === "DOLPHIN") return "dolphin";
+  if (category === "PROXY_RECORD") return "proxy";
+  return "subscription";
+}
+
+function byExpiration<T extends { expirationDate: Date | null; displayName: string }>(
+  left: T,
+  right: T,
+): number {
+  const leftDate = left.expirationDate ? formatCalendarDate(left.expirationDate) : "9999-99-99";
+  const rightDate = right.expirationDate ? formatCalendarDate(right.expirationDate) : "9999-99-99";
+  return leftDate.localeCompare(rightDate) || left.displayName.localeCompare(right.displayName);
 }
 
 function categoryLabel(category: SubscriptionCategory, planName?: string | null): string {

@@ -61,14 +61,6 @@ export type HermesRehearsalItem = {
   externalId: string | null;
 };
 
-export type DolphinFact = {
-  accountName: string;
-  retired: boolean;
-  linkedToMachine: boolean;
-  purchaseSource: boolean;
-  currentConnection: boolean;
-};
-
 export type RehearsalPlan = {
   activeNonProxy: number;
   linkedProxiesSkipped: {
@@ -87,15 +79,6 @@ export type RehearsalPlan = {
   duplicateNameGroups: number;
   duplicateNameGroupsWithMultipleActive: number;
   duplicateHermesIds: number;
-  serverAssociations: {
-    vmControlServers: number;
-    hermesServerRows: number;
-    uniqueNameMatches: number;
-    ambiguousNameMatches: number;
-    unmatchedHermesServers: number;
-    linksWritten: 0;
-  };
-  dolphinNameMatches: { unique: number; ambiguous: number; linksWritten: 0 };
   blockers: string[];
 };
 
@@ -168,25 +151,6 @@ function normalize(value: string): string {
   return value.trim().toLowerCase();
 }
 
-function nameMatchCounts(left: readonly string[], right: readonly string[]) {
-  const groups = new Map<string, number>();
-  for (const name of right) {
-    const key = normalize(name);
-    if (!key) continue;
-    groups.set(key, (groups.get(key) ?? 0) + 1);
-  }
-  let unique = 0;
-  let ambiguous = 0;
-  let unmatched = 0;
-  for (const name of left) {
-    const count = groups.get(normalize(name)) ?? 0;
-    if (count === 1) unique += 1;
-    else if (count > 1) ambiguous += 1;
-    else unmatched += 1;
-  }
-  return { unique, ambiguous, unmatched };
-}
-
 function openReadonly(filePath: string): SqliteDatabase {
   const resolved = assertRehearsalSqlite(filePath);
   const specifier = "node:sqlite";
@@ -248,8 +212,6 @@ export function planSubscriptionImport(input: {
   items: readonly HermesRehearsalItem[];
   inventoryProxyIds: readonly string[];
   draftIds: readonly string[];
-  serverNames: readonly string[];
-  dolphins: readonly DolphinFact[];
 }): { plan: RehearsalPlan; imports: ImportRow[] } {
   const proxies = new Set(input.inventoryProxyIds);
   const drafts = new Set(input.draftIds);
@@ -357,15 +319,6 @@ export function planSubscriptionImport(input: {
     if (group.active > 1) duplicateNameGroupsWithMultipleActive += 1;
   }
 
-  const serverRows = input.items.filter((item) => item.itemType === "server");
-  const servers = nameMatchCounts(
-    serverRows.map((item) => item.displayName),
-    input.serverNames,
-  );
-  const dolphinMatches = nameMatchCounts(
-    input.items.filter((item) => item.itemType !== "proxy").map((item) => item.displayName),
-    input.dolphins.map((account) => account.accountName),
-  );
   const blockers: string[] = [];
   if (invalid.blankName || invalid.unknownType || invalid.badDate || invalid.badStatus) {
     blockers.push("invalid-rows");
@@ -386,19 +339,6 @@ export function planSubscriptionImport(input: {
       duplicateNameGroups,
       duplicateNameGroupsWithMultipleActive,
       duplicateHermesIds,
-      serverAssociations: {
-        vmControlServers: input.serverNames.length,
-        hermesServerRows: serverRows.length,
-        uniqueNameMatches: servers.unique,
-        ambiguousNameMatches: servers.ambiguous,
-        unmatchedHermesServers: servers.unmatched,
-        linksWritten: 0,
-      },
-      dolphinNameMatches: {
-        unique: dolphinMatches.unique,
-        ambiguous: dolphinMatches.ambiguous,
-        linksWritten: 0,
-      },
       blockers,
     },
     imports,

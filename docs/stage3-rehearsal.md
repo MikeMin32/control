@@ -1,136 +1,65 @@
-# Stage 3 rehearsal
+# Import rehearsal and deployment
 
-This rehearses the subscription import on an isolated copy of the verified
-backup. It does not merge, deploy, restart production, write to the production
-databases, send Telegram, or call production APIs. The pull-request commits
-are checked out under `/root/rehearsal`, never inside `/opt/control` or
-`/opt/hermes`.
+The import reads a copy of Hermes SQLite and writes only the isolated
+PostgreSQL database named in `DATABASE_URL`. It skips proxies that already
+have a VM Control link, imports every other expiration row, and does not
+attach subscriptions to servers or Dolphin accounts.
 
-Set `CONTROL_COMMIT` and `HERMES_COMMIT` to the commits named in the stage 3
-instructions before running anything. `scripts/stage3-rehearsal.sh checkout`
-stops if those hashes are not the commits it fetched.
+Do not point it at the production database or `/var/lib/hermes-relay/hermes.db`.
+The commands refuse those targets. They do not send Telegram messages.
 
-## What the import does
+## Isolated dry run
 
-The Prisma migration `prisma/migrations/20261217120000_subscriptions/migration.sql`
-adds `User.privacyMode` and the empty `Subscription` table. It does not change
-machines, proxies, drafts, servers, or Dolphin accounts.
+Use a copy of the verified backup. PostgreSQL on this host needs a fresh data
+directory, `initdb`, and `unix_socket_directories` left empty. Do not use the
+default image entrypoint. Publish no port, or publish it only on `127.0.0.1`.
 
-Hermes `scripts/rehearse_sqlite_migrate.py` applies migration `m004` on the
-SQLite copy. That creates `vm_control_links` and `subscription_create_intents`.
-It refuses a database older than the proxy-sync schema, and it refuses the
-production file `/var/lib/hermes-relay/hermes.db`. Expiration rows and
-`sent_reminders` stay unchanged.
-
-`scripts/rehearse-subscription-import.ts --dry-run` prints counts only. With
-`--apply` it calls `importHermesRow` for the planned rows.
-
-| Existing record | Rehearsal result |
-| --- | --- |
-| 17 active inventory-linked proxies | Skipped. `Proxy` rows stay unchanged. |
-| 1 active HermesProxyDraft | Skipped. The draft row stays unchanged. |
-| 11 archived inventory-linked proxies | Skipped. Archive history stays on the Hermes row and is not copied into `Subscription`. |
-| 32 archived Hermes-only proxies | Imported as `PROXY_RECORD` / `ARCHIVED`. They are not inventory proxies, so this does not create a second inventory subscription. |
-| 10 active devices | Imported as `DEVICE`. |
-| 11 active domains | Imported as `DOMAIN`. |
-| 2 active Hermes servers | Imported as `SERVER` with `serverId` null. |
-| 1 active Hermes subscription | Imported as `GENERIC` with `dolphinAccountId` null. |
-| 1 active other item | Imported as `OTHER`. |
-| 13 Dolphin accounts, 1 retired | Not modified and not linked. The report counts how many are attached to a machine, how many purchased VM proxies, and how many have a current connection proxy. |
-| 160 sent reminders | Not modified. The importer opens SQLite read-only. |
-
-Server and Dolphin name matches are counts in the report. A match does not
-write either foreign key. The second apply must create nothing.
-
-The dry-run stops the later apply unless the counts above match. Review
-`duplicateNameGroups`, `serverAssociations.uniqueNameMatches`, and the Dolphin
-relationship counts before applying. Those fields describe the data; they do
-not change it.
-
-## PostgreSQL isolation
-
-The default Postgres image entrypoint is not used. The script initializes a
-fresh data directory with `initdb`, starts `postgres:16-alpine` with
-`unix_socket_directories` empty, and does not publish a port. The database
-listens on the container address so the migration container can reach it, but
-only on the internal Docker network `rehearsal-net`. That network has no route
-to the host, the production Compose network, or the internet.
-
-`npm ci` and the `aiosqlite` install run in separate containers. They can
-reach their package registries. They do not receive the database URL, the
-backup, or a production token. The migration and import containers then join
-only `rehearsal-net`.
-
-## Commands
-
-Run as root on the production host. The first block only reads `/opt/control`
-and `/opt/hermes` to learn their remote URLs. It fetches into `/root/rehearsal`.
+The SQLite copy must live under a directory named `rehearsal`. The import
+reads that copy. It does not need the Hermes link-table migration; run
+`scripts/rehearse_sqlite_migrate.py` on the same copy before starting the new
+Hermes release.
 
 ```bash
-export CONTROL_COMMIT='replace-with-the-reviewed-control-commit'
-export HERMES_COMMIT='replace-with-the-reviewed-hermes-commit'
-export GIT_TERMINAL_PROMPT=0
-install -d -m 700 /root/rehearsal /root/rehearsal/src
-git -C /opt/control rev-parse --is-inside-work-tree >/dev/null
-git -C /opt/hermes rev-parse --is-inside-work-tree >/dev/null
-control_origin="$(git -C /opt/control remote get-url origin)"
-hermes_origin="$(git -C /opt/hermes remote get-url origin)"
-case "$control_origin$hermes_origin" in
-  *://*:*@*) echo "Refusing a remote URL that contains credentials" >&2; exit 1 ;;
-esac
-git init /root/rehearsal/src/control
-git -C /root/rehearsal/src/control remote add origin "$control_origin"
-git -C /root/rehearsal/src/control fetch origin cursor/central-subscriptions-b3b7
-git -C /root/rehearsal/src/control checkout --detach "$CONTROL_COMMIT"
-git init /root/rehearsal/src/hermes
-git -C /root/rehearsal/src/hermes remote add origin "$hermes_origin"
-git -C /root/rehearsal/src/hermes fetch origin cursor/central-subscriptions-b3b7
-git -C /root/rehearsal/src/hermes checkout --detach "$HERMES_COMMIT"
-test "$(git -C /root/rehearsal/src/control rev-parse HEAD)" = "$CONTROL_COMMIT"
-test "$(git -C /root/rehearsal/src/hermes rev-parse HEAD)" = "$HERMES_COMMIT"
-unset control_origin hermes_origin
-bash /root/rehearsal/src/control/scripts/stage3-rehearsal.sh checkout
-bash /root/rehearsal/src/control/scripts/stage3-rehearsal.sh install
-bash /root/rehearsal/src/control/scripts/stage3-rehearsal.sh restore
-bash /root/rehearsal/src/control/scripts/stage3-rehearsal.sh migrate-sqlite
-bash /root/rehearsal/src/control/scripts/stage3-rehearsal.sh migrate-postgres
-bash /root/rehearsal/src/control/scripts/stage3-rehearsal.sh dry-run
+export DATABASE_URL='postgresql://rehearsal:PASSWORD@127.0.0.1:54329/vmcontrol_rehearsal'
+export NODE_OPTIONS='--experimental-sqlite'
+sh scripts/stage3-rehearsal.sh --sqlite /root/rehearsal/hermes.db --dry-run
 ```
 
-Read the dry-run JSON. It is safe to copy: it has counts, not names. Then:
+The JSON report contains counts only. Read it before applying:
 
 ```bash
-bash /root/rehearsal/src/control/scripts/stage3-rehearsal.sh apply first
-bash /root/rehearsal/src/control/scripts/stage3-rehearsal.sh apply second
+sh scripts/stage3-rehearsal.sh --sqlite /root/rehearsal/hermes.db --apply
+sh scripts/stage3-rehearsal.sh --sqlite /root/rehearsal/hermes.db --apply
 ```
 
-The first apply creates 57 subscriptions. The second reports 57 already
-linked, 0 created, and 0 conflicts. Proxy, draft, reminder, server-link, and
-Dolphin-link checks must pass.
+The second run must create nothing. `subscriptionsWithServer` and
+`subscriptionsWithDolphin` stay 0. Proxy and draft rows stay unchanged, and
+`sentReminders` stays unchanged.
 
-`checkout` has to be available before the script exists. Use the checkout
-commands in the stage 3 instructions, then run the script from the commit it
-checked out.
+For the verified 17 December 2026 backup, the expected dry-run counts are 29
+linked proxies skipped, 25 active non-proxy rows, 32 archived Hermes-only
+proxy records, and 57 imports. A second apply creates 0. Those numbers are
+observations about that backup, not rules in the importer.
 
-## Cleanup
+## Deployment
 
-This removes only the rehearsal containers, the internal network, and
-`/root/rehearsal`. It checks that the verified backup directory is still
-present and does not delete it.
+1. Keep the verified PostgreSQL, SQLite, and configuration backups.
+2. Deploy VM Control and run `prisma migrate deploy`. The migration only adds
+   `User.privacyMode` and the empty `Subscription` table.
+3. Run the import once against the production database, using the same command
+   with the production URL only after the dry run has been accepted. Run it
+   again and confirm it creates nothing.
+4. Deploy Hermes. On startup it pulls subscriptions and attaches each imported
+   row to the existing local id. Previously sent reminders stay on that id.
+5. Confirm one date change from Telegram, one from VM Control, an archive, and
+   a restore. Confirm a failed VM Control call does not show a successful
+   Telegram confirmation.
 
-```bash
-bash /root/rehearsal/src/control/scripts/stage3-rehearsal.sh cleanup
-```
+## Rollback
 
-If cleanup has already removed the script, the same limits are:
-
-```bash
-test "$(docker inspect -f '{{.Name}}' rehearsal-pg)" = "/rehearsal-pg"
-docker rm -f rehearsal-pg
-docker network rm rehearsal-net
-rm -rf /root/rehearsal
-test -d /root/backups/vmcontrol-hermes/20261217T132431Z-t6_t67kg
-```
-
-Do not remove `control-db-1`, `hermes-relay.service`, or anything under
-`/root/backups/vmcontrol-hermes`.
+1. Start the previous Hermes release. Its SQLite file still has the original
+   rows. The new release only adds two link tables.
+2. Keep the `Subscription` table. The previous VM Control release ignores it.
+   To remove the release completely, restore the PostgreSQL backup taken
+   before the migration and point the application at that database.
+3. Do not delete the Hermes SQLite file and do not run `prisma migrate reset`.

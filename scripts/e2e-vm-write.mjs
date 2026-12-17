@@ -45,7 +45,7 @@ if (command === "date") {
   const proxy = await prisma.proxy.create({
     data: {
       ip: "203.0.113.40",
-      provider: "E2E",
+      provider: `E2E-${Date.now()}`,
       kind: "VM",
       purchaseSourceDolphinId: dolphin.id,
       reminderName: "E2E Proxy",

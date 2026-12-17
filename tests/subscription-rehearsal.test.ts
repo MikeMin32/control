@@ -16,7 +16,6 @@ import {
   assertRehearsalSqlite,
   planSubscriptionImport,
   readHermesItems,
-  type DolphinFact,
   type HermesRehearsalItem,
 } from "../src/lib/services/subscription-rehearsal";
 
@@ -122,19 +121,10 @@ describe("subscription rehearsal plan", () => {
     items.push(item({ id: id++, itemType: "subscription", displayName: SECRET, expirationDate: null }));
     items.push(item({ id: id++, itemType: "other" }));
 
-    const dolphins: DolphinFact[] = Array.from({ length: 13 }, (_, index) => ({
-      accountName: index === 0 ? SECRET : `dolphin-${index}`,
-      retired: index === 0,
-      linkedToMachine: false,
-      purchaseSource: false,
-      currentConnection: false,
-    }));
     const { plan, imports } = planSubscriptionImport({
       items,
       inventoryProxyIds: proxyIds,
       draftIds,
-      serverNames: ["Secret Server One", "Secret Server Two"],
-      dolphins,
     });
 
     expect(items).toHaveLength(86);
@@ -160,13 +150,8 @@ describe("subscription rehearsal plan", () => {
     expect(plan.importCount).toBe(57);
     expect(plan.duplicateNameGroups).toBe(2);
     expect(plan.duplicateNameGroupsWithMultipleActive).toBe(0);
-    expect(plan.serverAssociations).toMatchObject({
-      vmControlServers: 2,
-      hermesServerRows: 2,
-      uniqueNameMatches: 2,
-      linksWritten: 0,
-    });
-    expect(plan.dolphinNameMatches).toEqual({ unique: 1, ambiguous: 0, linksWritten: 0 });
+    expect(plan.importsByCategory.SERVER).toBe(2);
+    expect(plan.importsByCategory.DOLPHIN).toBe(0);
     expect(plan.blockers).toEqual([]);
     expect(imports.every((row) => row.category !== "DOLPHIN")).toBe(true);
     expect(imports.some((row) => row.hermesItemId === 1)).toBe(false);
@@ -266,20 +251,11 @@ describe("rehearsal apply", () => {
       item({ id: 5, itemType: "server", displayName: "Secret Server" }),
     ];
     const inventory = await readInventory(prisma);
-    expect(inventory.counts).toMatchObject({
-      proxies: 1,
-      drafts: 1,
-      servers: 1,
-      dolphinAccounts: 1,
-      dolphinPurchaseSources: 1,
-      dolphinNeitherPurchaseNorConnection: 0,
-    });
+    expect(inventory.counts).toMatchObject({ proxies: 1, drafts: 1 });
     const planned = planSubscriptionImport({
       items,
       inventoryProxyIds: inventory.proxyIds,
       draftIds: inventory.draftIds,
-      serverNames: inventory.serverNames,
-      dolphins: inventory.dolphins,
     });
     expect(JSON.stringify(planned.plan)).not.toContain(SECRET);
     expect(JSON.stringify(planned.plan)).not.toContain(SECRET_IP);

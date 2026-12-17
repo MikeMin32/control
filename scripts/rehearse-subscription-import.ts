@@ -87,8 +87,6 @@ async function main() {
     items,
     inventoryProxyIds: inventory.proxyIds,
     draftIds: inventory.draftIds,
-    serverNames: inventory.serverNames,
-    dolphins: inventory.dolphins,
   });
   const proxyBefore = await fingerprint(prisma, "proxy");
   const draftBefore = await fingerprint(prisma, "draft");
@@ -128,13 +126,6 @@ async function main() {
     inventory: {
       proxies: after.counts.proxies,
       drafts: after.counts.drafts,
-      servers: after.counts.servers,
-      dolphinAccounts: after.counts.dolphinAccounts,
-      dolphinRetired: after.counts.dolphinRetired,
-      dolphinLinkedToMachine: after.counts.dolphinLinkedToMachine,
-      dolphinPurchaseSources: after.counts.dolphinPurchaseSources,
-      dolphinCurrentConnections: after.counts.dolphinCurrentConnections,
-      dolphinNeitherPurchaseNorConnection: after.counts.dolphinNeitherPurchaseNorConnection,
     },
     plan: planned.plan,
     outcomes,

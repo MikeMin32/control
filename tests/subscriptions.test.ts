@@ -112,38 +112,74 @@ describe("central subscriptions", () => {
     expect(await prisma.subscription.count()).toBe(0);
   });
 
-  it("counts servers and dolphin accounts from their linked subscriptions", async () => {
-    const server = await prisma.server.create({ data: { name: "Xeon" } });
+  it("shows server and dolphin subscriptions without inventory links", async () => {
+    const server = await prisma.server.create({ data: { name: "Inventory Xeon" } });
     await prisma.machine.create({
       data: { vmid: 101, displayName: "web", serverId: server.id, lifecycleStatus: "ACTIVE" },
     });
+    await prisma.dolphinAccount.create({
+      data: { accountName: "Inventory Dolphin", walletAddress: "wallet" },
+    });
     await prisma.subscription.create({
       data: {
-        displayName: "Xeon",
+        displayName: "Shelf",
         category: "SERVER",
         expirationDate: new Date("2026-12-20T00:00:00.000Z"),
-        serverId: server.id,
       },
-    });
-    const dolphin = await prisma.dolphinAccount.create({
-      data: { accountName: "Dolphin 01", walletAddress: "wallet" },
     });
     await prisma.subscription.create({
       data: {
-        displayName: "Dolphin 01",
+        displayName: "Same name",
+        category: "DOMAIN",
+        expirationDate: new Date("2026-12-21T00:00:00.000Z"),
+      },
+    });
+    await prisma.subscription.create({
+      data: {
+        displayName: "Same name",
         category: "DOLPHIN",
         planName: "Team",
         billingCycle: "Monthly",
         expirationDate: new Date("2026-12-18T00:00:00.000Z"),
-        dolphinAccountId: dolphin.id,
       },
     });
     const data = await loadDashboard(new Date("2026-12-16T10:00:00.000Z"));
     expect(data.vms).toEqual({ total: 1, active: 1, other: 0 });
     expect(data.dolphin).toEqual({ total: 1, linked: 0, unlinked: 1 });
-    expect(data.servers[0]).toMatchObject({ name: "Xeon", vmCount: 1 });
-    expect(data.dolphins[0]).toMatchObject({ plan: "Team", cycle: "Monthly" });
-    expect(data.renewals.items.map((item) => item.date)).toEqual(["2026-12-18", "2026-12-20"]);
+    expect(data.servers.map((row) => row.name)).toEqual(["Shelf"]);
+    expect(data.dolphins[0]).toMatchObject({ name: "Same name", plan: "Team", cycle: "Monthly" });
+    expect(data.renewals.items.map((item) => item.kind)).toEqual(["dolphin", "server", "subscription"]);
+    expect(await prisma.subscription.count({ where: { serverId: { not: null } } })).toBe(0);
+    expect(await prisma.subscription.count({ where: { dolphinAccountId: { not: null } } })).toBe(0);
+  });
+
+  it("imports identical names as separate subscriptions and repeats cleanly", async () => {
+    const first = await importHermesRow({
+      hermesItemId: 21,
+      displayName: "Same",
+      category: "DEVICE",
+      expirationDate: "2026-12-20",
+      status: "ACTIVE",
+    });
+    const second = await importHermesRow({
+      hermesItemId: 22,
+      displayName: "Same",
+      category: "DOMAIN",
+      expirationDate: null,
+      status: "ARCHIVED",
+    });
+    const repeated = await importHermesRow({
+      hermesItemId: 22,
+      displayName: "Same",
+      category: "DOMAIN",
+      expirationDate: null,
+      status: "ARCHIVED",
+    });
+    expect(first.outcome).toBe("created");
+    expect(second.outcome).toBe("created");
+    expect(repeated.outcome).toBe("already-linked");
+    expect(await prisma.subscription.count()).toBe(2);
+    expect(await prisma.subscription.count({ where: { serverId: { not: null } } })).toBe(0);
   });
 
   it("creates from Telegram idempotently and rejects a stale update", async () => {

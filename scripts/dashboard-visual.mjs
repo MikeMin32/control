@@ -109,6 +109,18 @@ async function seed() {
   await prisma.subscription.create({
     data: { displayName: "Visual storage", category: "GENERIC", expirationDate: day("2026-12-23") },
   });
+  await prisma.subscription.create({
+    data: { displayName: "Unlinked shelf", category: "SERVER", expirationDate: day("2026-12-19") },
+  });
+  await prisma.subscription.create({
+    data: {
+      displayName: "Unlinked dolphin",
+      category: "DOLPHIN",
+      planName: "Starter",
+      billingCycle: "Monthly",
+      expirationDate: day("2026-12-19"),
+    },
+  });
   await prisma.activityEvent.create({
     data: { type: "machine.created", message: "VM-108 created", actorId: user.id, metadata: { source: "vm-control" } },
   });
@@ -137,6 +149,9 @@ async function main() {
     if (!text.includes(label)) findings.push(`missing ${label} at 1440`);
   }
   if (text.includes("CPU") || text.includes("Integrations")) findings.push("unrequested widget visible");
+  if (!text.includes("Unlinked shelf") || !text.includes("Starter · Monthly")) {
+    findings.push("category subscriptions are missing from the dashboard");
+  }
   if (text.includes("Retired proxy")) findings.push("retired proxy shown");
   const card = (name) => desktop.locator("section").filter({ has: desktop.getByRole("heading", { name }) });
   const renewals = await card("Upcoming renewals").boundingBox();
@@ -181,7 +196,7 @@ async function main() {
   await desktop.goto(`${base}/dashboard`);
   await desktop.getByRole("heading", { name: "Dashboard" }).waitFor();
   const privateText = await desktop.locator("body").innerText();
-  if (privateText.includes("Visual Xeon 1") || privateText.includes("Visual Proxy")) {
+  if (privateText.includes("Visual Xeon 1") || privateText.includes("Visual Proxy") || privateText.includes("Unlinked shelf")) {
     findings.push("privacy mode still shows names");
   }
   if (!privateText.includes("Hidden")) findings.push("privacy mode did not anonymize");

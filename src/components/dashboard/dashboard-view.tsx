@@ -108,12 +108,12 @@ export function DashboardView({ data }: { data: DashboardData }) {
         <div className="grid gap-4">
           <SideCard title="Servers" empty={data.servers.length === 0} emptyText="No servers yet.">
             {data.servers.map((server) => (
-              <SideLink key={server.id} href={server.subscriptionId ? `/subscriptions?id=${server.subscriptionId}` : `/subscriptions?server=${server.id}`} icon={<Server className="h-4 w-4 text-muted" />} title={server.name} meta={`${server.vmCount} VMs`} date={server.dateLabel} />
+              <SideLink key={server.id} href={`/subscriptions?id=${server.subscriptionId}`} icon={<Server className="h-4 w-4 text-muted" />} title={server.name} meta="Server" date={server.dateLabel} />
             ))}
           </SideCard>
           <SideCard title="Dolphin accounts" empty={data.dolphins.length === 0} emptyText="No Dolphin accounts yet.">
             {data.dolphins.map((account) => (
-              <SideLink key={account.id} href={account.subscriptionId ? `/subscriptions?id=${account.subscriptionId}` : `/subscriptions?dolphin=${account.id}`} icon={<Globe className="h-4 w-4 text-[#6d3d91]" />} title={account.name} meta={`${account.plan} · ${account.cycle}`} date={account.dateLabel} />
+              <SideLink key={account.id} href={`/subscriptions?id=${account.subscriptionId}`} icon={<Globe className="h-4 w-4 text-[#6d3d91]" />} title={account.name} meta={`${account.plan} · ${account.cycle}`} date={account.dateLabel} />
             ))}
           </SideCard>
         </div>
