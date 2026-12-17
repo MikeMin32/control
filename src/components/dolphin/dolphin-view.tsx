@@ -72,16 +72,18 @@ export function DolphinView({
   accounts,
   machines,
   initialQ,
+  startAdd = false,
 }: {
   accounts: AccountRow[];
   machines: MachineOption[];
   initialQ: string;
+  startAdd?: boolean;
 }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
   const [q, setQ] = useState(initialQ);
-  const [addOpen, setAddOpen] = useState(false);
+  const [addOpen, setAddOpen] = useState(startAdd);
   const [editRow, setEditRow] = useState<AccountRow | null>(null);
   const [deleteRow, setDeleteRow] = useState<AccountRow | null>(null);
   const [retireRow, setRetireRow] = useState<AccountRow | null>(null);

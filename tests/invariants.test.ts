@@ -32,6 +32,7 @@ const prisma = new PrismaClient({ datasources: { db: { url } } });
 async function reset() {
   await prisma.$executeRawUnsafe(`
     TRUNCATE TABLE
+      "Subscription",
       "ActivityEvent",
       "ClosureChecklistItem",
       "ClosureChecklist",
