@@ -7,6 +7,14 @@ The development machine used for this change does not contain `/opt/control`
 or `/opt/hermes`. Apply the pull-request commits on the hosts that run the
 applications. Do not push to `main` as part of this change.
 
+## Stage 3 rehearsal
+
+The sanitized production rehearsal is `docs/stage3-rehearsal.md`. It restores the
+verified backup into an isolated PostgreSQL cluster and a separate SQLite
+copy, then runs `scripts/rehearse-subscription-import.ts`. Do not use
+`scripts/inventory-hermes.py` for that report: its output includes display
+names.
+
 ## Read-only inventory
 
 On the Hermes host, after the SQLite backup:
